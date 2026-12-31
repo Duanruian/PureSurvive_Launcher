@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>PureSurvive</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body class="opening">
+    <video
+      id="world"
+      poster="/poster.jpg"
+      muted
+      autoplay
+      playsinline
+      loop
+    ></video>
+    <div id="intro">
+      <img src="/minecraft-text.png" alt="Pure Survive" /><button id="skip">
+        跳过
+      </button>
+    </div>
+    <div class="shade"></div>
+    <div class="drag" data-tauri-drag-region></div>
+    <aside class="glass">
+      <img class="brand" src="/minecraft-text.png" alt="Pure Survive" /><small
+        >产品</small
+      >
+      <button id="pure" class="product active">
+        <canvas width="36" height="40"></canvas
+        ><span>PureSurvive<sub>纯净生存</sub></span
+        ><i data-lucide="chevron-right"></i>
+      </button>
+      <button class="product" id="hope">
+        <canvas width="36" height="40"></canvas
+        ><span>Hope and Despair<sub>生存整合包</sub></span>
+      </button>
+      <div class="spacer"></div>
+      <button id="peer"><i data-lucide="network"></i><span>P2P 联机</span></button>
+      <button id="settings"><i data-lucide="settings"></i>启动器设置</button>
+      <hr />
+      <button id="account">
+        <b class="avatar"><i data-lucide="user-round"></i></b
+        ><span id="user">点击登录<sub>统一通行证</sub></span
+        ><i data-lucide="chevron-right"></i>
+      </button>
+    </aside>
+    <main>
+      <header>
+        <div class="glass controls">
+          <button title="最小化" id="min"><i data-lucide="minus"></i></button
+          ><button title="最大化" id="max"><i data-lucide="square"></i></button
+          ><button title="关闭" id="close"><i data-lucide="x"></i></button>
+        </div>
+      </header>
+      <section>
+        <div class="chips">
+          <span><i data-lucide="box"></i>Minecraft 26.3</span
+          ><span><i data-lucide="layers-3"></i>Fabric</span>
+        </div>
+        <h1>PureSurvive</h1>
+        <div class="subtitle">
+          纯净生存 <em></em
+          ><button id="server" title="复制服务器地址">
+            36.140.129.55:25565 <i data-lucide="copy"></i>
+          </button>
+        </div>
+      </section>
+      <footer class="glass">
+        <button id="mods">
+          <b><i data-lucide="blocks"></i></b
+          ><span>辅助模组<sub id="count"></sub></span
+          ><i data-lucide="chevron-up"></i>
+        </button>
+        <div class="spacer"></div>
+        <button id="guard"><i data-lucide="shield-check"></i>启动前校验</button
+        ><button id="play">
+          <i data-lucide="play"></i><span>启动游戏</span>
+        </button>
+      </footer>
+    </main>
+    <dialog>
+      <button id="dismiss" aria-label="关闭"><i data-lucide="x"></i></button>
+      <article></article>
+    </dialog>
+    <output hidden></output>
+    <script type="module" src="/main.js"></script>
+  </body>
+</html>

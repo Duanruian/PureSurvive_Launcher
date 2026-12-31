@@ -1,0 +1,38 @@
+# PureSurvive 启动器
+
+**[下载 Windows x64 最新正式版](https://github.com/Duanruian/PureSurvive_Launcher/releases/latest/download/PureSurvive-Windows-x64.zip)**
+
+启动时后台检查本仓库的 GitHub Releases，也可以在「启动器设置」中手动检查。新版发布后点击下载，优先使用 GitHub，失败时依次尝试 gh-proxy.com 和 ghfast.top。按 GitHub API 返回的 SHA-256 校验后打开下载目录。退出启动器，解压新版并运行，游戏数据保留在原目录。版本标签须为 `v主版本.次版本.补丁号`，更新附件名固定为 `PureSurvive-Windows-x64.zip`。
+
+Windows x64 / WebView2 / Tauri 2。解压发布包，保留 `PureSurvive.exe` 与 `WebView2Loader.dll` 在同一目录。首次显示 Logo 和登录窗，后续启动直接弹出登录窗。可关闭登录窗配置模组，启动游戏必须登录。登录仅保留在当前进程。游戏数据在 `%LOCALAPPDATA%\cn.puresurvive.launcher\PureSurvive-26.3`。
+
+`back.mp4` 为原片，`dingzhi.mp4` 和 `poster.jpg` 为随应用编译的视频和首帧。修改后重新构建。开发使用 `npm ci` 和 `npm run tauri dev`。发布可运行 `npm run build` 后执行 `cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo.toml`，GNU 工具链须同时分发对应的 WebView2Loader.dll。若 GNU 链接器不支持中文路径，可用指向 Rust 工具链的纯英文目录联接设置 RUSTFLAGS 的 --sysroot。
+
+## Hope and Despair
+
+选择侧栏的整合包，登录后启动。使用 Minecraft 1.20.1、Forge 47.4.13 和独立 Java 17，默认内存 6 GB。每次启动查询 `Duanruian/Hope_and_despair` 最新正式版的 `.mrpack`；GitHub API 不可用时使用缓存的发行信息，首次使用内置 v19.4.159。文件下载依次尝试 GitHub、gh-proxy.com、ghfast.top，核对 SHA-256；Modrinth 依赖失败时尝试 MCIM 并校验 SHA-512。版本依赖发生变化需更新启动器。
+
+设置中的游戏目录打开 `%LOCALAPPDATA%\cn.puresurvive.launcher\Hope-and-Despair`。每个发行包位于 `instances/<SHA-256>`，升级保留旧实例，存档不会自动迁移。先备份，再复制兼容的 `saves`。安装错误查看 `hope.log`。
+
+重新编译前以 Windows x64 Python 3.14 执行：
+
+```powershell
+py -m pip install minecraft-launcher-lib==8.0 pyinstaller==6.22.3
+py -m PyInstaller --onefile --copy-metadata minecraft-launcher-lib --distpath src-tauri/helper hope.py
+```
+
+再构建前端、Rust 和 `package.ps1`。安装助手嵌入 exe，玩家无需 Python。可在空目录执行 `hope.exe --install-only` 验证安装。
+
+## P2P 联机
+
+双方保持启动器开启，使用相同版本。PureSurvive 在设置里勾选「启动时进入主菜单」。房主开启单人世界，按 Esc → 对局域网开放，把游戏给出的端口填入 P2P 联机窗口。仅把 5 分钟有效的 16 位房间码发给一名可信好友。好友加入后在多人游戏 → 直接连接输入窗口显示的 `127.0.0.1:端口`。关闭弹窗仍保持连接，结束时点击「结束联机」。直连双方可见彼此 IP。UDP 受限或对称 NAT 可能连接失败，没有 TURN 转发。
+
+Java 21+ 服务源码和 systemd 单元位于 `backend/`。服务器工作目录 `/opt/hope-signal`，服务名 `hope-signal`，只使用 TCP 11451 处理 HTTPS 信令；房间保存在内存。更新 Java 代码后在工作目录用 `/opt/java/jdk-25/bin/javac Signal.java` 编译并 `systemctl restart hope-signal`。私钥库 `signal.p12` 和 `store.pass` 只保存在服务器，客户端内置对应公钥证书 `src-tauri/signal.der`。换证须同步更新客户端。`node tests/peer.cjs` 可用两个本机 WebView2 实例验证信令和 TCP 回环，需安装 promo 的 playwright-core。
+
+## PureSurvive 版本与完整性
+
+固定 Minecraft 26.3、Fabric Loader 0.20.1、Java 25。`src-tauri/files.json` 编译进程序。BMCLAPI 提供客户端、库、资源、Fabric、authlib-injector；清华 TUNA 提供 JRE；MCIM 提供模组和光影。统一通行证认证直接连接 auth.mc-user.com:233。仅通过镜像地址请求下载，允许镜像服务的 HTTPS 重定向，无主动官方源回退。
+
+更新前审阅 `mc.json`、`fabric.json`、`lock.cjs`。`node lock.cjs` 会重新选择 26.3 模组版本，请人工检查依赖、来源、哈希、兼容性和授权后再编译。运行 `cargo test --release --features custom-protocol --manifest-path src-tauri/Cargo.toml -- --include-ignored` 测试白名单与联网下载（含 Iris、Sodium 和资源抽样）。
+
+启动前阻止额外模组、资源包、光影包及已修改的受管模组。取消勾选会在下次启动移除对应的校验通过的文件。Iris 附带 Complementary Reimagined，需在游戏中选择。客户端无法强制所有玩家使用本启动器，也不检测游戏内行为。Xaero 小地图为标准版，请在服务器侧按服规配置雷达、洞穴地图等限制和反作弊。

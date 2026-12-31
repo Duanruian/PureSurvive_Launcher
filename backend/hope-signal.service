@@ -1,0 +1,15 @@
+[Unit]
+Description=Hope WebRTC signaling
+After=network.target
+[Service]
+User=hope-signal
+WorkingDirectory=/opt/hope-signal
+ExecStart=/opt/java/jdk-25/bin/java -Xms16m -Xmx96m -Djdk.httpserver.maxConnections=128 -Dsun.net.httpserver.maxReqTime=15 -Dsun.net.httpserver.maxRspTime=15 Signal
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+MemoryMax=256M
+[Install]
+WantedBy=multi-user.target
