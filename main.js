@@ -3,6 +3,12 @@ import { setupPeer } from "./peer.js";
 import movie from "./dingzhi.mp4";
 import {
   createIcons,
+  createElement,
+  Coffee,
+  FolderOpen,
+  MemoryStick,
+  RefreshCw,
+  ArrowUpRight,
   Network,
   ChevronRight,
   ChevronUp,
@@ -191,27 +197,83 @@ async function checkUpdate(auto = false) {
   }
 }
 checkUpdate(true);
+const memoryKey = () => (hope ? "hopeRam" : "pureRam");
+function memory() {
+  const value = Number(localStorage[memoryKey()] || localStorage.ram);
+  return Number.isInteger(value) && value >= 2 && value <= 16
+    ? value
+    : hope
+      ? 6
+      : 4;
+}
 $("#settings").onclick = () => {
   show(
     "启动器设置",
-    "<label>最大内存<select>" +
-      [2, 3, 4, 6, 8, 12, 16]
-        .map((n) => `<option value="${n}">${n} GB</option>`)
-        .join("") +
-      "</select></label><hr>" +
-      (hope
-        ? "<p>GitHub Releases · Forge · Java 17<br>建议分配 6–8 GB 内存。新版本使用独立存档。</p>"
-        : `<label>启动时进入主菜单（联机）<input id="menu" type="checkbox" ${localStorage.menu === "1" ? "checked" : ""}></label><p>游戏与 Fabric：BMCLAPI<br>模组与光影：MCIM<br>Java 25：清华大学开源软件镜像站</p>`) +
-      '<button class="primary">打开游戏目录</button><hr><p id="updateInfo"></p><button class="primary" id="updateLauncher"></button>',
+    `<div id="prefs">
+      <div class="packName">${hope ? "Hope and Despair · Forge" : "PureSurvive · Fabric"} · 设置自动保存</div>
+      <div class="pane memory"><label for="ram"><span id="memoryTitle">最大内存</span><strong id="ramValue"></strong></label>
+        <input type="range" id="ram" min="2" max="16" step="1" value="${memory()}">
+        <div class="limits"><span>2 GB</span><span>建议 ${hope ? "6–8" : "4–6"} GB</span><span>16 GB</span></div></div>
+      <div class="pane">
+        <div class="preference"><div><strong id="javaTitle">Java ${hope ? 17 : 25}</strong><small id="javaPath">自动管理</small></div><button class="reset" data-action="resetJava" hidden>恢复默认</button><button class="pill" data-action="java">选择文件</button></div>
+        <div class="preference"><div><strong id="directoryTitle">游戏目录</strong><small id="directoryPath">默认目录</small></div><button class="reset" data-action="resetDirectory" hidden>恢复默认</button><button class="pill" data-action="directory">选择目录</button></div>
+        ${hope ? "" : `<label>启动时进入主菜单（联机）<input id="menu" type="checkbox" ${localStorage.menu === "1" ? "checked" : ""}></label>`}
+      </div>
+      <div class="pathNote"><span>切换目录不会迁移存档</span><button id="openDir">打开游戏目录</button></div>
+      <div class="pane preference"><div><strong id="updateTitle">启动器更新</strong><small id="updateInfo"></small></div><button class="pill" id="updateLauncher"></button></div>
+      <p id="prefsError" role="alert"></p>
+    </div>`,
   );
+  for (const [id, icon] of Object.entries({
+    memoryTitle: MemoryStick,
+    javaTitle: Coffee,
+    directoryTitle: FolderOpen,
+    updateTitle: RefreshCw,
+  }))
+    $("#" + id).prepend(createElement(icon));
+  const ram = $("#ram");
+  function paint() {
+    $("#ramValue").textContent = ram.value + " GB";
+    ram.style.setProperty("--fill", `${((ram.value - 2) * 100) / 14}%`);
+    ram.setAttribute("aria-valuetext", ram.value + " GB");
+  }
+  paint();
+  ram.oninput = () => {
+    localStorage[memoryKey()] = ram.value;
+    paint();
+  };
+  const panel = $("#prefs");
+  const buttons = panel.querySelectorAll("[data-action]");
+  async function paths(action) {
+    if (!app) return action === "read" ? undefined : toastDesktop();
+    buttons.forEach((b) => (b.disabled = true));
+    $("#prefsError").textContent = "";
+    try {
+      const p = await app.core.invoke("preferences", { hope, action });
+      if (!panel.isConnected) return;
+      for (const [id, value] of [
+        ["javaPath", p.java || "自动下载与管理"],
+        ["directoryPath", p.directory],
+      ]) {
+        const el = $("#" + id);
+        el.textContent = el.title = value;
+      }
+      $('[data-action="resetJava"]').hidden = !p.java;
+      $('[data-action="resetDirectory"]').hidden = !p.custom;
+    } catch (e) {
+      if (panel.isConnected) $("#prefsError").textContent = String(e);
+    } finally {
+      buttons.forEach((b) => (b.disabled = busy));
+    }
+  }
+  buttons.forEach((b) => (b.onclick = () => paths(b.dataset.action)));
+  paths("read");
   renderUpdate();
   $("#updateLauncher").onclick = () => checkUpdate();
   if (!hope)
     $("#menu").onchange = (e) =>
       (localStorage.menu = e.target.checked ? "1" : "0");
-  $("select").value = localStorage.ram || (hope ? 6 : 4);
-  $("select").onchange = (e) => (localStorage.ram = e.target.value);
-  $(".primary").onclick = async () => {
+  $("#openDir").onclick = async () => {
     if (!app) return toastDesktop();
     try {
       await app.core.invoke("folder", { hope });
@@ -242,8 +304,22 @@ function login(start = false) {
   }
   show(
     "统一通行证",
-    `<p>登录 PureSurvive，密码不会保存在本机。</p><form><input name="username" required placeholder="邮箱 / 用户名" autocomplete="username"><input type="password" name="password" required autocomplete="current-password" placeholder="密码"><p id="error"></p><button class="primary">${start ? "登录并启动" : "登录"}</button></form>`,
+    `<p>登录 PureSurvive，密码不会保存在本机。</p><form><input name="username" required placeholder="邮箱 / 用户名" autocomplete="username"><input type="password" name="password" required autocomplete="current-password" placeholder="密码"><p id="error"></p><button class="primary">${start ? "登录并启动" : "登录"}</button></form><button type="button" id="register" class="pill">注册统一通行证</button>`,
   );
+  $("#register").append(createElement(ArrowUpRight));
+  $("#register").onclick = async () => {
+    if (!app)
+      return window.open(
+        "https://login.mc-user.com:233/a7f5d138b9ab11f18ae302222b001b2b/register",
+        "_blank",
+        "noopener,noreferrer",
+      );
+    try {
+      await app.core.invoke("register");
+    } catch (e) {
+      $("#error").textContent = String(e);
+    }
+  };
   $("form input").focus();
   $("form").onsubmit = async (e) => {
     e.preventDefault();
@@ -299,7 +375,7 @@ async function launch() {
   try {
     await app.core.invoke("launch", {
       mods: [...enabled],
-      ram: Number(localStorage.ram || (hope ? 6 : 4)),
+      ram: memory(),
       hope,
       menu: localStorage.menu === "1",
     });

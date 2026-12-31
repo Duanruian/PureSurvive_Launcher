@@ -43,8 +43,20 @@ async function client(port) {
   const ctx = browser.contexts()[0];
   const page = ctx.pages()[0] || (await ctx.waitForEvent("page"));
   page.on("pageerror", (err) => console.error(err.message));
+  await page.waitForSelector("#register");
   await page.locator("#dismiss").click();
+  await page.click("#settings");
+  await page.waitForSelector("#directoryPath[title]");
+  await page.fill("#ram", "9");
+  if ((await page.innerText("#ramValue")) !== "9 GB") throw Error("Slider");
+  await page.click("#dismiss");
+  await page.click("#settings");
+  if ((await page.inputValue("#ram")) !== "9") throw Error("Saved memory");
+  await page.click("#dismiss");
   await page.locator("#hope").click();
+  await page.click("#settings");
+  if ((await page.inputValue("#ram")) !== "6") throw Error("Pack settings");
+  await page.click("#dismiss");
   if ((await page.locator("h1").innerText()) !== "Hope and Despair")
     throw Error("Pack switch");
   await page.locator("#peer").click();

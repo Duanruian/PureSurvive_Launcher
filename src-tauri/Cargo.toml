@@ -1,10 +1,11 @@
 [package]
 name="puresurvive"
-version="0.2.0"
+version="0.2.1"
 edition="2021"
 [build-dependencies]
 tauri-build="2"
 [dependencies]
+rfd={version="0.15",default-features=false}
 semver="1"
 base64="0.22"
 tauri="2"

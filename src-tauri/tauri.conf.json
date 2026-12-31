@@ -1,6 +1,6 @@
 {
   "productName": "PureSurvive",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "identifier": "cn.puresurvive.launcher",
   "build": {
     "frontendDist": "../dist",

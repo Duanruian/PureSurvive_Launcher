@@ -112,11 +112,14 @@ def install_pack(pack,digest):
     batch('整合包模组',files)
     return game
 
-def runtime():
+def runtime(custom_java=None):
     status('Java 17')
-    archive=fetch(ROOT/'java17.zip','https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/'+JRE,'739d8f2fd286dc2736d55cc8c9260980baefd275ad48cda242335bb0f08e0795')
-    with zipfile.ZipFile(archive) as z: z.extractall(ROOT/'jre')
-    java=next((ROOT/'jre').glob('*/bin/java.exe'))
+    if custom_java:
+        java=Path(custom_java)
+    else:
+        archive=fetch(ROOT/'java17.zip','https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/'+JRE,'739d8f2fd286dc2736d55cc8c9260980baefd275ad48cda242335bb0f08e0795')
+        with zipfile.ZipFile(archive) as z: z.extractall(ROOT/'jre')
+        java=next((ROOT/'jre').glob('*/bin/java.exe'))
     agent=fetch(ROOT/'agent.jar',BM+'/mirrors/authlib-injector/artifact/56/authlib-injector-1.2.8.jar','9c7f4343e6c82034958ffb48c14a2cb0c85928be7283103ce17da00c6d5a7b10')
     status('安装 Forge')
     installer=fetch(ROOT/'forge.jar',f'https://maven.minecraftforge.net/net/minecraftforge/forge/{FORGE}/forge-{FORGE}-installer.jar','790949ee0cb4671175a806befa370d69008b4b4e')
@@ -173,9 +176,9 @@ def runtime():
 def main():
     status('检查 GitHub 发行版')
     game=install_pack(*release())
-    java,agent,vid=runtime()
+    options={} if '--install-only' in sys.argv else json.loads(sys.stdin.buffer.readline())
+    java,agent,vid=runtime(options.get('java'))
     if '--install-only' in sys.argv: return
-    options=json.loads(sys.stdin.buffer.readline())
     options.update(gameDirectory=str(game),executablePath=str(java),jvmArguments=[f"-Xmx{options['ram']}G",f"-javaagent:{agent}={options['auth']}"])
     cmd=command.get_minecraft_command(vid,ROOT,options)
     status('游戏运行中')

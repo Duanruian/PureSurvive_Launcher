@@ -8,6 +8,12 @@ Windows x64 / WebView2 / Tauri 2。解压发布包，保留 `PureSurvive.exe` �
 
 `back.mp4` 为原片，`dingzhi.mp4` 和 `poster.jpg` 为随应用编译的视频和首帧。修改后重新构建。开发使用 `npm ci` 和 `npm run tauri dev`。发布可运行 `npm run build` 后执行 `cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo.toml`，GNU 工具链须同时分发对应的 WebView2Loader.dll。若 GNU 链接器不支持中文路径，可用指向 Rust 工具链的纯英文目录联接设置 RUSTFLAGS 的 --sysroot。
 
+## 账号和设置
+
+登录框中的「注册统一通行证」在系统浏览器打开 PureSurvive 注册页。完成注册和角色绑定后返回启动器登录。
+
+先选择整合包，再打开设置。内存滑条范围 2–16 GB。Java、游戏目录和内存按整合包单独保存。默认自动安装 Java；也可以选择可信的 Windows x64 Java 安装目录中的 `bin/java.exe` 或 `javaw.exe`（PureSurvive 25，Hope and Despair 17）。自定义游戏目录请选择空文件夹或此前由同一整合包创建的目录。切换目录不会迁移或删除旧存档，可恢复默认路径。
+
 ## Hope and Despair
 
 选择侧栏的整合包，登录后启动。使用 Minecraft 1.20.1、Forge 47.4.13 和独立 Java 17，默认内存 6 GB。每次启动查询 `Duanruian/Hope_and_despair` 最新正式版的 `.mrpack`；GitHub API 不可用时使用缓存的发行信息，首次使用内置 v19.4.159。文件下载依次尝试 GitHub、gh-proxy.com、ghfast.top，核对 SHA-256；Modrinth 依赖失败时尝试 MCIM 并校验 SHA-512。版本依赖发生变化需更新启动器。

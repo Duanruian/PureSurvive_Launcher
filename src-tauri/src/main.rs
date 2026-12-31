@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod peer;
+mod settings;
 mod updater;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use rayon::prelude::*;
@@ -56,18 +57,10 @@ let id=profile["id"].as_str().context("缺少角色 ID")?.to_owned();let token=v
 fn logout() {
     *ACCOUNT.lock().unwrap() = None
 }
-fn root(app: &AppHandle, hope: bool) -> Result<PathBuf> {
-    let path = app.path().app_local_data_dir()?.join(if hope {
-        "Hope-and-Despair"
-    } else {
-        "PureSurvive-26.3"
-    });
-    fs::create_dir_all(&path)?;
-    Ok(path)
-}
 #[tauri::command]
 fn folder(app: AppHandle, hope: bool) -> Result<(), String> {
-    root(&app, hope)
+    settings::load(&app, hope)
+        .and_then(|s| s.root(&app, hope))
         .and_then(|p| {
             Command::new("explorer.exe").arg(p).spawn()?;
             Ok(())
@@ -247,9 +240,12 @@ async fn launch(
         let _lock = RUN.try_lock().map_err(|_| anyhow!("游戏已启动"))?;
         ensure!((2..=16).contains(&ram), "内存配置错误");
         let account = ACCOUNT.lock().unwrap().clone().context("请先登录")?;
-        let files: Vec<FileSpec> = serde_json::from_str(FILES)?;
+        let prefs=settings::load(&app,hope)?;
+        if let Some(java)=&prefs.java {settings::validate_java(java,hope)?;}
+        let mut files: Vec<FileSpec> = serde_json::from_str(FILES)?;
+        if prefs.java.is_some(){files.retain(|f|f.path!="java.zip");}
         let mods = selection(mods, &files)?;
-        let dir = root(&app,hope)?;
+        let dir = prefs.root(&app,hope)?;
         let progress = |s: String| {
             let _ = app.emit("progress", s);
         };
@@ -261,7 +257,7 @@ async fn launch(
             let mut child=Command::new(exe).current_dir(dir).creation_flags(0x08000000)
                 .env_remove("JAVA_TOOL_OPTIONS").env_remove("_JAVA_OPTIONS").env_remove("JDK_JAVA_OPTIONS")
                 .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-            writeln!(child.stdin.take().unwrap(),"{}",json!({"username":account.name,"uuid":account.id,"token":account.token,"ram":ram,"auth":AUTH}))?;
+            writeln!(child.stdin.take().unwrap(),"{}",json!({"username":account.name,"uuid":account.id,"token":account.token,"ram":ram,"auth":AUTH,"java":prefs.java}))?;
             let mut error=String::from("整合包启动失败，请查看 hope.log");
             for line in BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok){
                 if line.starts_with("错误："){error=line}else if line.len()<70 {progress(line)}
@@ -272,12 +268,15 @@ async fn launch(
         install(&dir, &files, &mods, progress)?;
         progress("启动前校验".into());
         let runtime = tempfile::tempdir_in(&dir)?;
+        let executable=if let Some(path)=prefs.java {path} else {
         let java = fs::read(dir.join("java.zip"))?;
         ensure!(
             files.iter().any(|f| f.path == "java.zip" && f.valid(&java)),
             "Java 校验失败"
         );
         zip::ZipArchive::new(std::io::Cursor::new(java))?.extract(runtime.path())?;
+        runtime.path().join("jdk-25.0.5.1+2-jre/bin/javaw.exe")
+        };
         let mut cp = vec![];
         for f in files
             .iter()
@@ -290,7 +289,7 @@ async fn launch(
             }
         }
         check(&dir, &files, &mods, false)?;
-        let mut cmd = Command::new(runtime.path().join("jdk-25.0.5.1+2-jre/bin/javaw.exe"));
+        let mut cmd = Command::new(executable);
         cmd.current_dir(&dir).creation_flags(0x08000000);
         for k in [
             "JAVA_TOOL_OPTIONS",
@@ -351,6 +350,8 @@ fn main() {
             logout,
             folder,
             launch,
+            settings::preferences,
+            settings::register,
             updater::launcher_update,
             peer::signal,
             peer::bridge,
