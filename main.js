@@ -7,6 +7,7 @@ import {
   Coffee,
   FolderOpen,
   MemoryStick,
+  Download,
   RefreshCw,
   ArrowUpRight,
   Network,
@@ -49,6 +50,41 @@ const $ = (q) => document.querySelector(q),
 let timer,
   name = "",
   busy = false;
+// Keep feedback visible after a short click, including keyboard activation.
+document.addEventListener(
+  "click",
+  (e) => {
+    const button = e.target.closest("button");
+    if (!button || button.disabled) return;
+    if (
+      button.classList.contains("pressed") &&
+      button.matches(
+        "#play,#register,#openDir,#updateLauncher,[data-action],form button",
+      )
+    ) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    button.classList.add("pressed");
+    setTimeout(() => button.classList.remove("pressed"), 350);
+  },
+  true,
+);
+async function pending(button, label, task) {
+  if (button.disabled) return;
+  const content = [...button.childNodes];
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.textContent = label;
+  try {
+    await task();
+  } finally {
+    button.replaceChildren(...content);
+    button.removeAttribute("aria-busy");
+    button.disabled = false;
+  }
+}
 function toast(text) {
   clearTimeout(timer);
   $("output").hidden = false;
@@ -159,13 +195,17 @@ $("#guard").onclick = () =>
         "<p>启动器会核对游戏文件、Fabric、Java 压缩包、辅助模组与光影包的哈希。发现额外模组或被修改的模组将阻止启动。</p><p>本地检查仅覆盖此启动器管理的文件，游戏内违规行为需由服务器检测。</p>",
       );
 let updateInfo,
-  updating = false;
+  updating = false,
+  downloading = false;
 function renderUpdate() {
   const button = $("#updateLauncher");
   if (!button) return;
   button.disabled = updating;
+  button.setAttribute("aria-busy", String(updating));
   button.textContent = updating
-    ? "正在处理…"
+    ? downloading
+      ? "正在下载…"
+      : "正在检查…"
     : updateInfo?.newer
       ? `下载启动器 v${updateInfo.latest}`
       : "检查启动器更新";
@@ -178,6 +218,7 @@ async function checkUpdate(auto = false) {
   if (updating) return;
   const requested = !auto && updateInfo?.newer ? updateInfo.latest : "";
   updating = true;
+  downloading = !!requested;
   renderUpdate();
   try {
     updateInfo = await app.core.invoke("launcher_update", { requested });
@@ -198,6 +239,10 @@ async function checkUpdate(auto = false) {
 }
 checkUpdate(true);
 const memoryKey = () => (hope ? "hopeRam" : "pureRam");
+function downloadThreads() {
+  const n = Number(localStorage.downloadThreads);
+  return Number.isInteger(n) && n >= 1 && n <= 512 ? n : 16;
+}
 function memory() {
   const value = Number(localStorage[memoryKey()] || localStorage.ram);
   return Number.isInteger(value) && value >= 2 && value <= 16
@@ -214,6 +259,9 @@ $("#settings").onclick = () => {
       <div class="pane memory"><label for="ram"><span id="memoryTitle">最大内存</span><strong id="ramValue"></strong></label>
         <input type="range" id="ram" min="2" max="16" step="1" value="${memory()}">
         <div class="limits"><span>2 GB</span><span>建议 ${hope ? "6–8" : "4–6"} GB</span><span>16 GB</span></div></div>
+      <div class="pane memory"><label for="threads"><span id="threadTitle">下载线程数</span><strong id="threadsValue"></strong></label>
+        <input type="range" id="threads" min="1" max="512" step="1" value="${downloadThreads()}" aria-describedby="threadHint">
+        <div class="limits"><span>1</span><span id="threadHint"></span><span>512</span></div></div>
       <div class="pane">
         <div class="preference"><div><strong id="javaTitle">Java ${hope ? 17 : 25}</strong><small id="javaPath">自动管理</small></div><button class="reset" data-action="resetJava" hidden>恢复默认</button><button class="pill" data-action="java">选择文件</button></div>
         <div class="preference"><div><strong id="directoryTitle">游戏目录</strong><small id="directoryPath">默认目录</small></div><button class="reset" data-action="resetDirectory" hidden>恢复默认</button><button class="pill" data-action="directory">选择目录</button></div>
@@ -226,22 +274,38 @@ $("#settings").onclick = () => {
   );
   for (const [id, icon] of Object.entries({
     memoryTitle: MemoryStick,
+    threadTitle: Download,
     javaTitle: Coffee,
     directoryTitle: FolderOpen,
     updateTitle: RefreshCw,
   }))
     $("#" + id).prepend(createElement(icon));
-  const ram = $("#ram");
-  function paint() {
-    $("#ramValue").textContent = ram.value + " GB";
-    ram.style.setProperty("--fill", `${((ram.value - 2) * 100) / 14}%`);
-    ram.setAttribute("aria-valuetext", ram.value + " GB");
-  }
-  paint();
-  ram.oninput = () => {
-    localStorage[memoryKey()] = ram.value;
+  function slider(id, key, unit) {
+    const field = $("#" + id);
+    function paint() {
+      const label = field.value + unit;
+      $("#" + id + "Value").textContent = label;
+      field.style.setProperty(
+        "--fill",
+        `${((field.value - field.min) * 100) / (field.max - field.min)}%`,
+      );
+      field.setAttribute("aria-valuetext", label);
+      if (id === "threads")
+        $("#threadHint").textContent =
+          field.value > 64
+            ? "高并发可能引发限流"
+            : busy
+              ? "下次启动生效"
+              : "两款共用 · 建议 8–32";
+    }
+    field.oninput = () => {
+      localStorage[key] = field.value;
+      paint();
+    };
     paint();
-  };
+  }
+  slider("ram", memoryKey(), " GB");
+  slider("threads", "downloadThreads", " 线程");
   const panel = $("#prefs");
   const buttons = panel.querySelectorAll("[data-action]");
   async function paths(action) {
@@ -266,21 +330,27 @@ $("#settings").onclick = () => {
       buttons.forEach((b) => (b.disabled = busy));
     }
   }
-  buttons.forEach((b) => (b.onclick = () => paths(b.dataset.action)));
+  buttons.forEach(
+    (b) =>
+      (b.onclick = () => pending(b, "处理中…", () => paths(b.dataset.action))),
+  );
   paths("read");
   renderUpdate();
   $("#updateLauncher").onclick = () => checkUpdate();
   if (!hope)
     $("#menu").onchange = (e) =>
       (localStorage.menu = e.target.checked ? "1" : "0");
-  $("#openDir").onclick = async () => {
-    if (!app) return toastDesktop();
-    try {
-      await app.core.invoke("folder", { hope });
-    } catch (e) {
-      alert(e);
-    }
-  };
+  $("#openDir").onclick = (e) =>
+    pending(e.currentTarget, "正在打开…", async () => {
+      if (!app) return toastDesktop();
+      try {
+        await app.core.invoke("folder", { hope });
+        if (panel.isConnected) $("#openDir").textContent = "已打开 ✓";
+        await new Promise((resolve) => setTimeout(resolve, 850));
+      } catch (e) {
+        alert(e);
+      }
+    });
 };
 function toastDesktop() {
   dialog.close();
@@ -307,25 +377,33 @@ function login(start = false) {
     `<p>登录 PureSurvive，密码不会保存在本机。</p><form><input name="username" required placeholder="邮箱 / 用户名" autocomplete="username"><input type="password" name="password" required autocomplete="current-password" placeholder="密码"><p id="error"></p><button class="primary">${start ? "登录并启动" : "登录"}</button></form><button type="button" id="register" class="pill">注册统一通行证</button>`,
   );
   $("#register").append(createElement(ArrowUpRight));
-  $("#register").onclick = async () => {
-    if (!app)
-      return window.open(
-        "https://login.mc-user.com:233/a7f5d138b9ab11f18ae302222b001b2b/register",
-        "_blank",
-        "noopener,noreferrer",
-      );
-    try {
-      await app.core.invoke("register");
-    } catch (e) {
-      $("#error").textContent = String(e);
-    }
-  };
+  $("#register").onclick = (e) =>
+    pending(e.currentTarget, "正在打开注册页…", async () => {
+      if (!app)
+        return window.open(
+          "https://login.mc-user.com:233/a7f5d138b9ab11f18ae302222b001b2b/register",
+          "_blank",
+          "noopener,noreferrer",
+        );
+      try {
+        await app.core.invoke("register");
+        if ($("#register")) $("#register").textContent = "请在浏览器中完成注册";
+        await new Promise((resolve) => setTimeout(resolve, 1600));
+      } catch (e) {
+        $("#error").textContent = String(e);
+      }
+    });
   $("form input").focus();
   $("form").onsubmit = async (e) => {
     e.preventDefault();
     if (!app) return toastDesktop();
     const form = e.target;
-    form.querySelector("button").disabled = true;
+    const submit = form.querySelector("button");
+    if (submit.disabled) return;
+    submit.disabled = true;
+    submit.setAttribute("aria-busy", "true");
+    submit.textContent = "正在登录…";
+    $("#error").textContent = "";
     $("#dismiss").disabled = true;
     dialog.oncancel = (e) => e.preventDefault();
     try {
@@ -338,7 +416,9 @@ function login(start = false) {
       if (start) launch();
     } catch (error) {
       $("#error").textContent = String(error);
-      form.querySelector("button").disabled = false;
+      submit.disabled = false;
+      submit.removeAttribute("aria-busy");
+      submit.textContent = start ? "登录并启动" : "登录";
     } finally {
       $("#dismiss").disabled = false;
       dialog.oncancel = null;
@@ -367,15 +447,22 @@ else {
   setTimeout(enter, 2450);
 }
 $("#play").onclick = () => (name ? launch() : login(true));
-app?.event.listen("progress", (e) => ($("#play span").textContent = e.payload));
+app?.event.listen("progress", (e) => {
+  if (!busy) return;
+  $("#play span").textContent = e.payload;
+  $("#play").setAttribute("aria-busy", String(e.payload !== "游戏运行中"));
+});
 async function launch() {
+  if (busy) return;
   busy = true;
+  $("#play").setAttribute("aria-busy", "true");
   $("#play").disabled = true;
   $("#play span").textContent = "准备中…";
   try {
     await app.core.invoke("launch", {
       mods: [...enabled],
       ram: memory(),
+      threads: downloadThreads(),
       hope,
       menu: localStorage.menu === "1",
     });
@@ -384,6 +471,10 @@ async function launch() {
     $("article p").textContent = String(e);
   } finally {
     busy = false;
+    $("#play").removeAttribute("aria-busy");
+    document
+      .querySelectorAll("#prefs [data-action]")
+      .forEach((b) => (b.disabled = false));
     $("#play").disabled = false;
     $("#play span").textContent = "启动游戏";
   }

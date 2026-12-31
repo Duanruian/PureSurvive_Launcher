@@ -44,19 +44,54 @@ async function client(port) {
   const page = ctx.pages()[0] || (await ctx.waitForEvent("page"));
   page.on("pageerror", (err) => console.error(err.message));
   await page.waitForSelector("#register");
+  await page.evaluate(async () => {
+    const original = window.FormData;
+    let count = 0,feedback=false;
+    const form = document.querySelector('form');
+    const btn = form.querySelector('button');
+    // Attempt a second click during submission, then fail before any network call.
+    window.FormData = class {
+      constructor(){
+        count++;
+        feedback=btn.disabled && btn.getAttribute('aria-busy')==='true';
+        if(count===1)btn.click();
+        throw Error('Simulated form error');
+      }
+    };
+    try {
+      for (const input of form.querySelectorAll("input")) input.value = "test";
+      btn.click();
+      if (count!==1||!feedback||btn.disabled)
+        throw Error("Duplicate login or missing feedback");
+    } finally {
+      window.FormData = original;
+    }
+  });
   await page.locator("#dismiss").click();
+  await page.waitForSelector('#register',{state:'detached'});
   await page.click("#settings");
   await page.waitForSelector("#directoryPath[title]");
   await page.fill("#ram", "9");
+  await page.fill("#threads", "1");
+  if ((await page.innerText("#threadsValue")) !== "1 线程")
+    throw Error("Minimum threads");
+  await page.fill("#threads", "512");
+  if ((await page.innerText("#threadsValue")) !== "512 线程")
+    throw Error("Maximum threads");
   if ((await page.innerText("#ramValue")) !== "9 GB") throw Error("Slider");
   await page.click("#dismiss");
+  await page.waitForSelector('#prefs',{state:'detached'});
   await page.click("#settings");
   if ((await page.inputValue("#ram")) !== "9") throw Error("Saved memory");
   await page.click("#dismiss");
+  await page.waitForSelector('#prefs',{state:'detached'});
   await page.locator("#hope").click();
   await page.click("#settings");
   if ((await page.inputValue("#ram")) !== "6") throw Error("Pack settings");
+  if ((await page.inputValue("#threads")) !== "512")
+    throw Error("Shared threads");
   await page.click("#dismiss");
+  await page.waitForSelector('#prefs',{state:'detached'});
   if ((await page.locator("h1").innerText()) !== "Hope and Despair")
     throw Error("Pack switch");
   await page.locator("#peer").click();

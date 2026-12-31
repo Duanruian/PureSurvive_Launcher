@@ -16,10 +16,7 @@ use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Mutex,
-    },
+    sync::{atomic::Ordering, Mutex},
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager};
@@ -196,6 +193,7 @@ fn install(
     dir: &Path,
     files: &[FileSpec],
     mods: &HashSet<String>,
+    threads: usize,
     progress: impl Fn(String) + Sync,
 ) -> Result<()> {
     check(dir, files, mods, true)?;
@@ -205,15 +203,20 @@ fn install(
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(180))
         .build()?;
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(8).build()?;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .context("无法创建下载线程，请降低线程数后重试")?;
     let batch = |list: Vec<&FileSpec>, label: &str| -> Result<()> {
-        let done = AtomicUsize::new(0);
+        let done = Mutex::new(0usize);
         let total = list.len();
         progress(format!("{label} 0%"));
         pool.install(|| {
             list.par_iter().try_for_each(|f| -> Result<()> {
                 f.ensure(dir, &http)?;
-                let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                let mut completed = done.lock().unwrap();
+                *completed += 1;
+                let n = *completed;
                 if n * 100 / total != (n - 1) * 100 / total {
                     progress(format!("{label} {}%", n * 100 / total))
                 }
@@ -233,12 +236,14 @@ async fn launch(
     app: AppHandle,
     mods: Vec<String>,
     ram: u8,
+    threads: usize,
     hope: bool,
     menu: bool,
 ) -> Result<(), String> {
     worker(move || {
         let _lock = RUN.try_lock().map_err(|_| anyhow!("游戏已启动"))?;
         ensure!((2..=16).contains(&ram), "内存配置错误");
+        ensure!((1..=512).contains(&threads),"下载线程数应为 1–512");
         let account = ACCOUNT.lock().unwrap().clone().context("请先登录")?;
         let prefs=settings::load(&app,hope)?;
         if let Some(java)=&prefs.java {settings::validate_java(java,hope)?;}
@@ -257,7 +262,7 @@ async fn launch(
             let mut child=Command::new(exe).current_dir(dir).creation_flags(0x08000000)
                 .env_remove("JAVA_TOOL_OPTIONS").env_remove("_JAVA_OPTIONS").env_remove("JDK_JAVA_OPTIONS")
                 .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-            writeln!(child.stdin.take().unwrap(),"{}",json!({"username":account.name,"uuid":account.id,"token":account.token,"ram":ram,"auth":AUTH,"java":prefs.java}))?;
+            writeln!(child.stdin.take().unwrap(),"{}",json!({"username":account.name,"uuid":account.id,"token":account.token,"ram":ram,"threads":threads,"auth":AUTH,"java":prefs.java}))?;
             let mut error=String::from("整合包启动失败，请查看 hope.log");
             for line in BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok){
                 if line.starts_with("错误："){error=line}else if line.len()<70 {progress(line)}
@@ -265,7 +270,7 @@ async fn launch(
             ensure!(child.wait()?.success(),"{error}");
             return Ok(());
         }
-        install(&dir, &files, &mods, progress)?;
+        install(&dir, &files, &mods, threads, progress)?;
         progress("启动前校验".into());
         let runtime = tempfile::tempdir_in(&dir)?;
         let executable=if let Some(path)=prefs.java {path} else {

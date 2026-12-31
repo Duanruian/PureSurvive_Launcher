@@ -1,6 +1,6 @@
 """Windows helper. All downloads including mirrors are checked against upstream digests."""
 import hashlib, json, os, re, shutil, ssl, subprocess, sys, tempfile, zipfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.parse import urlsplit
@@ -62,10 +62,14 @@ def fetch(path,url,digest):
             if tmp: tmp.unlink(missing_ok=True)
     raise RuntimeError(f'下载失败 {path.name}: {reason}')
 
-def batch(label,items):
+def batch(label,items,threads=16):
+    if not 1 <= threads <= 512: raise ValueError('下载线程数应为 1–512')
+    if not items: return
     status(label+' 0%')
-    with ThreadPoolExecutor(12) as pool:
-        for i,_ in enumerate(pool.map(lambda args:fetch(*args),items),1):
+    with ThreadPoolExecutor(min(threads,len(items))) as pool:
+        jobs=[pool.submit(fetch,*args) for args in items]
+        for i,job in enumerate(as_completed(jobs),1):
+            job.result()
             if i*100//len(items) != (i-1)*100//len(items): status(f'{label} {i*100//len(items)}%')
 
 def release():
@@ -89,7 +93,7 @@ def safe(game,name):
     if not path.resolve().is_relative_to(game.resolve()): raise ValueError('整合包路径越界')
     return path
 
-def install_pack(pack,digest):
+def install_pack(pack,digest,threads=16):
     game = ROOT/'instances'/digest
     game.mkdir(parents=True,exist_ok=True)
     with zipfile.ZipFile(pack) as z:
@@ -109,10 +113,10 @@ def install_pack(pack,digest):
                 if not target.exists() or target.suffix.lower()=='.jar':
                     target.parent.mkdir(parents=True,exist_ok=True)
                     target.write_bytes(z.read(entry))
-    batch('整合包模组',files)
+    batch('整合包模组',files,threads)
     return game
 
-def runtime(custom_java=None):
+def runtime(custom_java=None,threads=16):
     status('Java 17')
     if custom_java:
         java=Path(custom_java)
@@ -144,7 +148,7 @@ def runtime(custom_java=None):
             elif 'maven/'+a['path'] in z.namelist():
                 path.parent.mkdir(parents=True,exist_ok=True)
                 path.write_bytes(z.read('maven/'+a['path']))
-    batch('游戏依赖',list(libs.values()))
+    batch('游戏依赖',list(libs.values()),threads)
     client=mc['downloads']['client']
     jar=fetch(vanilla/(MC+'.jar'),client['url'],client['sha1'])
     shutil.copyfile(jar,vdir/(vid+'.jar'))
@@ -170,14 +174,15 @@ def runtime(custom_java=None):
         raise RuntimeError('Forge 补丁失败，查看 hope.log')
     a=mc['assetIndex']
     objects=json.loads(fetch(ROOT/'assets/indexes'/(a['id']+'.json'),a['url'],a['sha1']).read_bytes())['objects']
-    batch('游戏资源',[(ROOT/'assets/objects'/h[:2]/h,f'https://resources.download.minecraft.net/{h[:2]}/{h}',h) for h in {v['hash'] for v in objects.values()}])
+    batch('游戏资源',[(ROOT/'assets/objects'/h[:2]/h,f'https://resources.download.minecraft.net/{h[:2]}/{h}',h) for h in {v['hash'] for v in objects.values()}],threads)
     return java,agent,vid
 
 def main():
     status('检查 GitHub 发行版')
-    game=install_pack(*release())
     options={} if '--install-only' in sys.argv else json.loads(sys.stdin.buffer.readline())
-    java,agent,vid=runtime(options.get('java'))
+    threads=options.get('threads',16)
+    game=install_pack(*release(),threads=threads)
+    java,agent,vid=runtime(options.get('java'),threads)
     if '--install-only' in sys.argv: return
     options.update(gameDirectory=str(game),executablePath=str(java),jvmArguments=[f"-Xmx{options['ram']}G",f"-javaagent:{agent}={options['auth']}"])
     cmd=command.get_minecraft_command(vid,ROOT,options)

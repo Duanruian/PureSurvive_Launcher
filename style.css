@@ -153,6 +153,16 @@ button:active:enabled {
 button:disabled {
   cursor: default;
 }
+button.pressed {animation:press-glass .35s ease-out}
+@keyframes press-glass {
+  0%,25% {scale:.965;filter:brightness(.91);box-shadow:inset 0 2px 8px #24456338,0 0 0 3px #ffffff80}
+  100% {scale:1;filter:brightness(1)}
+}
+button[aria-busy="true"] {cursor:progress;gap:7px}
+button[aria-busy="true"]::before {content:"";width:13px;height:13px;flex:none;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
+#play[aria-busy="true"] svg {display:none}
+@keyframes spin {to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){button.pressed{animation:none;filter:brightness(.86)}button[aria-busy="true"]::before{animation:none}}
 svg {
   width: 20px;
   height: 20px;
@@ -420,7 +430,7 @@ dialog:has(#prefs) {
 .pane {padding:0 15px;border-radius:20px;margin-top:12px}
 .pane label,.preference {font-size:14px;padding:13px 0}
 .pane>*+.preference,.preference+label {border-top:1px solid #44648120}
-.preference,.pathNote,.limits,#memoryTitle,.preference strong {display:flex;align-items:center;gap:8px}
+.preference,.pathNote,.limits,.memory label span,.preference strong {display:flex;align-items:center;gap:8px}
 .preference,.pathNote,.limits {justify-content:space-between}
 .preference>div {min-width:0;flex:1}
 #prefs small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:5px 0 0;user-select:text}
@@ -433,11 +443,12 @@ dialog:has(#prefs) {
 .pathNote {margin:6px 6px 0}
 #prefsError {margin:8px 0 0;color:#a02f32;font-size:13px}
 #prefsError:empty {display:none}
-#ramValue {font-variant-numeric:tabular-nums;color:#884600;background:#ffdfa570;padding:4px 11px;border-radius:20px}
-#ram {appearance:none;width:100%;background:transparent;cursor:pointer;height:24px;margin:0;display:block}
-#ram::-webkit-slider-runnable-track {height:8px;border-radius:8px;background:linear-gradient(to right,#ffa41f,#ffc14f var(--fill),#7391ae38 var(--fill));box-shadow:inset 0 1px 2px #38567724}
-#ram::-webkit-slider-thumb {appearance:none;width:32px;height:22px;margin-top:-7px;border-radius:20px;background:linear-gradient(155deg,white,#ffffffcb);border:1px solid white;box-shadow:0 2px 6px #29446240,inset 0 -1px 3px #6481a329;transition:transform .18s}
-#ram:active::-webkit-slider-thumb {transform:scale(1.14)}
+.memory strong {font-variant-numeric:tabular-nums;color:#884600;background:#ffdfa570;padding:4px 11px;border-radius:20px}
+.memory label {padding:9px 0 5px}
+.memory input {appearance:none;width:100%;background:transparent;cursor:pointer;height:24px;margin:0;display:block}
+.memory input::-webkit-slider-runnable-track {height:8px;border-radius:8px;background:linear-gradient(to right,#ffa41f,#ffc14f var(--fill),#7391ae38 var(--fill));box-shadow:inset 0 1px 2px #38567724}
+.memory input::-webkit-slider-thumb {appearance:none;width:32px;height:22px;margin-top:-7px;border-radius:20px;background:linear-gradient(155deg,white,#ffffffcb);border:1px solid white;box-shadow:0 2px 6px #29446240,inset 0 -1px 3px #6481a329;transition:transform .18s}
+.memory input:active::-webkit-slider-thumb {transform:scale(1.14)}
 .limits {padding:3px 0 12px}
 dialog::backdrop {
   background: #102c4245;
