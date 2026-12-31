@@ -359,6 +359,7 @@ fn main() {
             settings::register,
             updater::launcher_update,
             peer::signal,
+            peer::lan_worlds,
             peer::bridge,
             peer::disconnect,
             peer::packet

@@ -33,6 +33,10 @@ py -m PyInstaller --onefile --copy-metadata minecraft-launcher-lib --distpath sr
 
 ## P2P 联机
 
+打开联机面板后自动监听 Minecraft Java 的 UDP 组播（224.0.2.60:4445）。仅有一个本机世界时自动填入端口；多个本机世界可手选。其他设备的世界可复制局域网地址，不能直接代为开房。若防火墙或网络阻止广播，可手动输入端口。
+
+点击「−」最小化到侧栏，等待和直连不会中断。点击侧栏 P2P 恢复。成员列表显示两端启动器共享的角色名，未登录时显示临时访客名，旧版客户端可能只显示访客。名称由对端提供，未进行身份验证；加入房间不表示已进入游戏世界。
+
 双方保持启动器开启，使用相同版本。PureSurvive 在设置里勾选「启动时进入主菜单」。房主开启单人世界，按 Esc → 对局域网开放，把游戏给出的端口填入 P2P 联机窗口。仅把 5 分钟有效的 16 位房间码发给一名可信好友。好友加入后在多人游戏 → 直接连接输入窗口显示的 `127.0.0.1:端口`。关闭弹窗仍保持连接，结束时点击「结束联机」。直连双方可见彼此 IP。UDP 受限或对称 NAT 可能连接失败，没有 TURN 转发。
 
 Java 21+ 服务源码和 systemd 单元位于 `backend/`。服务器工作目录 `/opt/hope-signal`，服务名 `hope-signal`，只使用 TCP 11451 处理 HTTPS 信令；房间保存在内存。更新 Java 代码后在工作目录用 `/opt/java/jdk-25/bin/javac Signal.java` 编译并 `systemctl restart hope-signal`。私钥库 `signal.p12` 和 `store.pass` 只保存在服务器，客户端内置对应公钥证书 `src-tauri/signal.der`。换证须同步更新客户端。`node tests/peer.cjs` 可用两个本机 WebView2 实例验证信令和 TCP 回环，需安装 promo 的 playwright-core。

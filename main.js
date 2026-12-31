@@ -134,7 +134,7 @@ function selectPack(next) {
     : "纯净生存";
 }
 $("#hope").onclick = () => selectPack(true);
-setupPeer({ app, show, toast, toastDesktop });
+setupPeer({ app, show, toast, toastDesktop, playerName: () => name });
 $("#pure").onclick = () =>
   hope
     ? selectPack(false)
@@ -358,6 +358,7 @@ function toastDesktop() {
 }
 function updateUser() {
   $("#user").firstChild.textContent = name || "点击登录";
+  window.dispatchEvent(new Event("playerchanged"));
 }
 function login(start = false) {
   if (busy) return toast("请先退出游戏或等待安装完成");

@@ -7,6 +7,77 @@ use std::{
 };
 use tauri::ipc::Channel;
 
+// Minecraft Java advertises open worlds on this multicast group every 1.5s.
+#[tauri::command]
+pub async fn lan_worlds() -> Result<Vec<Value>, String> {
+    worker(|| {
+        use socket2::{Domain, Socket, Type};
+        use std::net::{IpAddr, Ipv4Addr, SocketAddrV4, UdpSocket};
+        use std::time::Instant;
+        let group = Ipv4Addr::new(224, 0, 2, 60);
+        let socket = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
+        socket.set_reuse_address(true)?;
+        socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 4445).into())?;
+        let socket: UdpSocket = socket.into();
+        let local: HashSet<_> = if_addrs::get_if_addrs()?
+            .into_iter()
+            .filter_map(|i| match i.ip() {
+                IpAddr::V4(ip) => Some(ip),
+                _ => None,
+            })
+            .collect();
+        let mut joined = false;
+        for ip in &local {
+            joined |= socket.join_multicast_v4(&group, ip).is_ok();
+        }
+        if !joined {
+            socket.join_multicast_v4(&group, &Ipv4Addr::UNSPECIFIED)?;
+        }
+        let mut worlds = HashMap::new();
+        let deadline = Instant::now() + Duration::from_millis(2100);
+        let mut buf = [0; 2048];
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            socket.set_read_timeout(Some(left.max(Duration::from_millis(1))))?;
+            let (n, addr) = match socket.recv_from(&mut buf) {
+                Ok(pair) => pair,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                    ) =>
+                {
+                    break
+                }
+                Err(e) => return Err(e.into()),
+            };
+            let IpAddr::V4(ip) = addr.ip() else { continue };
+            let Ok(text) = std::str::from_utf8(&buf[..n]) else {
+                continue;
+            };
+            let Some((title, port)) = text
+                .strip_prefix("[MOTD]")
+                .and_then(|t| t.strip_suffix("[/AD]"))
+                .and_then(|t| t.rsplit_once("[/MOTD][AD]"))
+            else {
+                continue;
+            };
+            let Ok(port) = port.parse::<u16>() else {
+                continue;
+            };
+            if port < 1024 || worlds.len() >= 64 {
+                continue;
+            }
+            let title: String = title.chars().filter(|c| !c.is_control()).take(80).collect();
+            worlds.insert(
+                (ip, port),
+                json!({"title":title,"ip":ip,"port":port,"local":local.contains(&ip)}),
+            );
+        }
+        Ok(worlds.into_values().collect())
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn signal(
     action: String,

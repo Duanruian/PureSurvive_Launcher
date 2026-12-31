@@ -257,6 +257,20 @@ hr {
 .hope h1 {font-size:clamp(40px,5.7vw,95px)}
 .hope :is(#server,.subtitle em,#mods){display:none}
 #roomStatus{overflow-wrap:anywhere;user-select:text}
+#roomMin {position:absolute;right:56px;top:15px;width:36px;height:34px;font:22px/1 'Segoe UI'}
+dialog:has(#roomStatus){width:450px;scrollbar-width:thin}
+#roomNote,#lanHint {font-size:12px;line-height:1.6;color:#48617a;margin:10px 0}
+#lanList {max-height:108px;overflow:auto;scrollbar-width:thin}
+#lanList button,#members div {display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:9px 0;border-top:1px solid #44648120;font-size:13px}
+#lanList button span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#lanList small,#members div span {margin:0;flex:none;font-size:12px;color:#175e99}
+#members {margin:18px 0 10px}
+#members strong {display:block;font-size:13px;padding:12px 0}
+#members div {overflow-wrap:anywhere;justify-content:flex-start}
+#members div span {margin-left:auto}
+#members div::before {content:'';flex:none;width:8px;height:8px;border-radius:50%;background:#29ab74;box-shadow:0 0 0 3px #29ab741c}
+#roomForms .primary {margin-top:6px}
+#roomStatus:empty {display:none}
 #peer.online{color:#167548;background:#ecfff1bb}
 b {
   display: grid;
