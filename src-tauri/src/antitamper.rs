@@ -861,4 +861,24 @@ mod tests {
             None => env::remove_var("ESO_API_KEY"),
         }
     }
+
+    /// Live-only v3 smoke. Set ESOV1_RELEASE_URL (HTTPS or loopback tunnel),
+    /// ESOV1_LAUNCHER_TOKEN, ESOV1_CONTAINER_PATH, ESOV1_MOUNT_PATH and
+    /// ESOV1_GUARD_DIR to the patched self-contained Guard runtime. The token
+    /// and CK are read from the environment and never printed by this test.
+    #[test]
+    #[ignore]
+    fn live_v3_readonly_begin() {
+        let mut protection = begin_readonly().expect("v3 begin_readonly");
+        assert!(protection.read_only());
+        assert!(protection.protected_roots().iter().any(|r| r == "mods"));
+        let game = protection.game_dir();
+        let dummy = fs::read(game.join("mods/dummy.jar")).expect("approved mod readable");
+        assert_eq!(dummy, b"PURESURVIVE-V3-E2E-ONLY-NOT-A-REAL-MOD");
+        assert!(fs::write(game.join("mods/new-cheat.jar"), b"x").is_err());
+        protection
+            .approve_client(999_999)
+            .expect("read-only approval is a no-op");
+        protection.finish(false).expect("unmount read-only");
+    }
 }

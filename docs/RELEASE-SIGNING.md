@@ -107,3 +107,10 @@ node /opt/esov1-signer/admin-cli.cjs sign /root/release-request.json /root/relea
 - 新增 `v3_game.rs`：为服务器签名清单中的受保护目录创建 NTFS junction（例如 mods/shaderpacks/resourcepacks），指向只读 WinFsp 挂载；可写运行目录保持真实目录给 logs/saves/options；文件型根（agent.jar/java.zip）不复制。`--gameDir` 指向可写目录，agent/assets 从只读挂载绝对路径读取；退出后 Drop 只删除 junction，不跟随目标删除。Junction 单元测试通过：受保护 mods 可读、可写 options 留存、释放后链接消失而挂载内容还在。
 - Rust `cargo test --locked` **20 passed / 3 ignored**；release 与安装器重打：安装器 89,323,563 字节 SHA-256 `4f083ceb0fbf974426502cda1c7bc2e2cbc91e46cb9782a005bdc839c97a30c8`；release 35,938,304 字节 SHA-256 `6e54a14ee0371441cdbf4a39d9a0801849cdc3edd11f8de362ddeed49f2defba`。
 - **仍未真实验收**：没有正式 v3 `.eso`/CK/release，所以无法跑 `begin_readonly → Minecraft 完整启动` 的真实端到端；需下一轮制作测试 v3 release（仅测试密钥/测试容器）或正式后验证。Tauri 登录 UI 尚未把令牌传给 `ESOV1_LAUNCHER_TOKEN`；公网 HTTPS 入口尚未部署；服务器仍只回环监听。当前只提供进程环境变量接口给集成层，玩家安装版默认没有自动进入 v3（不会误用 v2 写密钥；没有设置该环境变量仍走旧的 v2 原型流程）。
+
+### v3 第四轮：测试 release 与普通权限 Guard 宿主
+
+- 仅测试用途：用当前 ESO CLI + 随机读/写密钥创建最小 `mods/dummy.jar` `.eso`（非正式容器）；通过服务器管理员 `/v1/admin/publish` 发布 `version=v3-e2e-test` sequence=2，并签发仅测试 launcher token。领取令牌测试后已 `/v1/admin/tokens/revoke` 返回 revoked=true，本地测试 CK/令牌/容器材料已删除。生产 signer 目前最新记录是该测试 release（无有效令牌，不可用于正式发布）；正式发布前请用新 sequence 并管理测试记录/策略。
+- 解决 Guard 普通权限启动：自包含 Guard 的 `Eso.Studio.exe` 原来嵌 `requireAdministrator`，Rust `Command::new` 中等权限 CreateProcess 会 ERROR_ELEVATION_REQUIRED(740)。已仅对 Guard 运行时副本用 mt.exe 嵌 `asInvoker` 清单（不修改 ESOV1 GUI 统一版仍 requireAdministrator）；普通权限真机冒烟成功：Guard 就绪、只读 unlock/mount、写拒绝、unmount saved=false 均通过。运行时 zip 更新为 83,953,252 字节 SHA-256 `08571ed60e23b8fbfa121aefdcea13026548a4d93c5f9c947b8f72689e3b0e73`。
+- 新安装器最终本轮 hash `11942456ebb4ad4f4009692412666d1a3fda8d39fd0399ab6684a3cfac3e1605`。
+- 新增 ignored 实时测试 `antitamper::tests::live_v3_readonly_begin`（环境给 URL/token/container/mount/guard dir，不打印令牌/CK）；通过 SSH 回环隧道已真正执行到 `begin_readonly → sync_runtime → 普通权限 guard 启动`，但 Guard 会话启动测试容器内嵌 Host 时在 TLS 服务端凭据握手失败 `Win32Exception 0x8009030D`（SChannel “无法识别提供的安全凭据”），Guard 提前退出1，**实时测试仍 FAILED，不能声称端到端通过**。旧示例容器只用 Guard `--guard-api` 普通权限冒烟成功；差异需下轮定位（可能测试容器 stub/当前 Host 构建/运行时根路径/权限证书环境），并验证真实 Minecraft 启动。
