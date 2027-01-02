@@ -283,9 +283,12 @@ pub fn begin_readonly() -> Result<Protection> {
         .ok()
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| V3_RELEASE_URL.to_string());
-    let token = launch_grant()?;
-    let lease =
-        crate::release_access::fetch_current_release(&base, &token, crate::release::unix_now()?)?;
+    let token = launch_grant().ok();
+    let lease = crate::release_access::fetch_current_release(
+        &base,
+        token.as_deref(),
+        crate::release::unix_now()?,
+    )?;
     let manifest = lease.manifest().clone();
     ensure!(
         manifest

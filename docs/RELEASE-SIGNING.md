@@ -166,3 +166,11 @@ node /opt/esov1-signer/admin-cli.cjs sign /root/release-request.json /root/relea
 - 开启 ESOV1 反修改的 PureSurvive（Fabric）现在总是走 v3 `begin_readonly`，旧 v2 `ESOV1_WRITE_KEY` 覆盖层原型不再可达（Hope 仍明确拒绝）。
 - Rust 测试仍 **21 passed / 4 ignored**；前端构建通过。最终安装器 89,343,841 字节 SHA-256 `0c18fd488f6247089c6429fcd5e0ac02c3804413a073f62214b2814494227b19`；release 35,936,256 字节 SHA-256 `738990c4a2c885536c8d584b54e079d83d97c7e35630ecce8ad10e5f23da94ca`。
 - 尚未做正式账号自动获取 token；当前测试需管理员签发临时 token 并在设置中粘贴，而且测试 release 仍是 minimal dummy 容器，尚未完整 Minecraft 镜像启动。
+
+### 公开启动器：匿名领取 CK，不再依赖登录 token
+
+- 产品对所有玩家公开，因此游戏账号登录只用于认证游戏身份，不再作为领取 CK 的授权前置。公共认证服务器登录成功不代表反作弊授权；CK 本来就可被任何客户端提取，反作弊依赖服务器签名不可变 release、只读挂载与服务器校验。
+- signer 新增 `GET /v1/release/public`（匿名、只读最新 signed release + CK + 300s lease）；原 `/v1/release/current` 仍需 Bearer 可用于私有测试/将来受控渠道。nginx 精确放行 `^/v1/release/(current|public)$` 的 GET；admin/health 仍 404。公网实测 public 200（schema/keyId/43 字符 CK/300s，不打印 CK），current 无 token 401，admin/health 404。
+- Rust `fetch_current_release(base, Option<&str>, now)`：有 token 走 current，无 token 默认匿名 public；`begin_readonly` 无内存/环境 token 也可领取。设置页令牌框变为可选私有领取；公开版无需填写，退出登录仍会清除任何已保存的私有令牌。v3 仍受固定 Ed25519 公钥验签、容器哈希、保护清单、只读挂载保护。
+- 登录态持久化（DPAPI 等）暂未实现；它仅用于游戏账号便捷登录，不再是 v3 授权边界。若要做，只保存认证凭据用于便捷恢复，不与匿名 CK 领取绑定。
+- Rust 21 passed /4 ignored；Node signer 5/5（新增 public 匿名与 revoke 后 public 仍200测试）。最终安装器 89,348,130 字节 SHA-256 `3df1de01478daeb0fd5a4c41c000696aa32075a35e28f629dee8ca2a91489b21`；release 35,936,768 字节 SHA-256 `f2430d89757a8a9cc16e22db0759b55ab558ff3c1f624929c28f5b80a4300aa6`。

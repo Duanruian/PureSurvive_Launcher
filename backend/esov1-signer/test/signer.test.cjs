@@ -118,6 +118,9 @@ test('v3 publish stores CK privately; launcher token receives latest signed rele
   assert.equal(tokenResponse.status, 200);
   const launcherToken = (await tokenResponse.json()).token;
   assert.equal((await fetch(base + '/v1/release/current')).status, 401);
+  const publicAccess = await fetch(base + '/v1/release/public');
+  assert.equal(publicAccess.status, 200);
+  assert.equal((await publicAccess.json()).contentKey, contentKey);
   const access = await fetch(base + '/v1/release/current', { headers: { authorization: 'Bearer ' + launcherToken } });
   assert.equal(access.status, 200);
   assert.equal(access.headers.get('cache-control'), 'no-store');
@@ -132,4 +135,5 @@ test('v3 publish stores CK privately; launcher token receives latest signed rele
   });
   assert.equal((await revoked.json()).revoked, true);
   assert.equal((await fetch(base + '/v1/release/current', { headers: { authorization: 'Bearer ' + launcherToken } })).status, 401);
+  assert.equal((await fetch(base + '/v1/release/public')).status, 200);
 });

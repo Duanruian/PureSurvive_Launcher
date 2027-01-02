@@ -17,7 +17,7 @@ cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo
 
 输出：
 
-- `artifacts\installer\PureSurvive-Setup-x64.exe`（v3 测试领取令牌 UI 构建 89,343,841 字节，SHA-256 `0c18fd488f6247089c6429fcd5e0ac02c3804413a073f62214b2814494227b19`）
+- `artifacts\installer\PureSurvive-Setup-x64.exe`（公开匿名 v3 领取构建 89,348,130 字节，SHA-256 `3df1de01478daeb0fd5a4c41c000696aa32075a35e28f629dee8ca2a91489b21`）
 - `artifacts\installer\PureSurvive-Setup-x64.exe.sha256`
 - `release\PureSurvive-Windows-x64.zip` / 仓库根 `PureSurvive-Windows-x64.zip`（绿色包 113,038,522 字节）
 

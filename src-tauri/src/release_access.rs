@@ -104,26 +104,37 @@ fn access_endpoint(base: &str) -> Result<reqwest::Url> {
     Ok(endpoint)
 }
 
-/// Fetch the latest release for an authenticated launcher. `launcher_token`
-/// comes from the login/license backend and must be supplied per session; it
-/// is not compiled in, persisted, or logged here.
+/// Fetch the latest public release. A launcher token is optional: when supplied
+/// it uses the authenticated endpoint for private/test distributions; without
+/// it, uses the public endpoint for the publicly available launcher.
 #[allow(dead_code)]
-pub fn fetch_current_release(base: &str, launcher_token: &str, now: u64) -> Result<ContentLease> {
-    ensure!(
-        launcher_token.len() >= 32,
-        "缺少有效的启动器领取令牌（请先登录）"
-    );
+pub fn fetch_current_release(
+    base: &str,
+    launcher_token: Option<&str>,
+    now: u64,
+) -> Result<ContentLease> {
     let endpoint = access_endpoint(base)?;
+    let path = if let Some(token) = launcher_token {
+        ensure!(token.len() >= 32, "领取令牌长度不足");
+        format!(
+            "{}/v1/release/current",
+            endpoint.as_str().trim_end_matches('/')
+        )
+    } else {
+        format!(
+            "{}/v1/release/public",
+            endpoint.as_str().trim_end_matches('/')
+        )
+    };
     let http = reqwest::blocking::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(20))
         .build()?;
-    let response = http
-        .get(endpoint)
-        .bearer_auth(launcher_token)
-        .header("accept", "application/json")
-        .send()
-        .context("无法连接 ESOV1 发布服务")?;
+    let mut request = http.get(path).header("accept", "application/json");
+    if let Some(token) = launcher_token {
+        request = request.bearer_auth(token);
+    }
+    let response = request.send().context("无法连接 ESOV1 发布服务")?;
     ensure!(
         response.status().is_success(),
         "ESOV1 发布服务拒绝领取（HTTP {}）",

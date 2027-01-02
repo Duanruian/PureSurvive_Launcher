@@ -153,9 +153,9 @@ function createApp({ privateKeyPem, adminToken, stateFile, now = () => Math.floo
         saveTokens();
         return send(res, 200, { revoked: Object.hasOwn(tokens, hash) });
       }
-      if (url.pathname === '/v1/release/current') {
+      if (url.pathname === '/v1/release/public' || url.pathname === '/v1/release/current') {
         if (req.method !== 'GET') return send(res, 405, { error: 'method_not_allowed' });
-        if (!launcherAuthorized(req)) return send(res, 401, { error: 'unauthorized' });
+        if (url.pathname === '/v1/release/current' && !launcherAuthorized(req)) return send(res, 401, { error: 'unauthorized' });
         const sequences = fs.readdirSync(releaseDir).map((name) => /^(\d+)\.json$/.exec(name)?.[1]).filter(Boolean).map(Number).sort((a, b) => a - b);
         if (sequences.length === 0) return send(res, 404, { error: 'no_release' });
         const saved = JSON.parse(fs.readFileSync(path.join(releaseDir, `${sequences.at(-1)}.json`), 'utf8'));
