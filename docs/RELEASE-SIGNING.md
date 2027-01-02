@@ -129,3 +129,10 @@ node /opt/esov1-signer/admin-cli.cjs sign /root/release-request.json /root/relea
 - 结果仍 FAILED：Guard 仍在打开测试容器时因内嵌 Host SChannel 服务端凭据失败 `0x8009030D` 提前退出。旧示例 `.eso` 在相同受控 profile 环境下普通权限 Guard 解锁成功；因此第五轮环境修复是必要但不充分，**根因归结为测试容器所用新 `Eso.Host.exe` stub（11,928,348 B SHA-256 73797fbc…）与该容器/Host 的兼容性**，不是签名、CK、只读 ACL 或 Rust 领取失败。
 - 下一轮应优先用旧版已验证可用的 Host stub（候选 `build\Unified\Eso.Host.exe` 12,006,561 B SHA-256 `2311f12310bbafdfaa821131f3776406889c40c30a2199002b8f439dc9a8fe2d`，或重新以不trim/正确发布参数构建的当前 Host）重建容器后重试；必要时对比 Host 的证书创建/trim 差异。不能把第五轮环境修复当作端到端通过。
 - 第六轮测试 token 已撤销 `revoked=true`，本地测试 CK/令牌/容器材料已删除，隧道关闭。生产 signer 最新为测试 release sequence=3，无有效测试令牌；正式发布前管理测试记录。
+
+### v3 第七轮：旧 Host stub 仍失败，问题指向新 CLI/容器生成链
+
+- 用旧版 `build\Unified\Eso.Host.exe`（12,006,561 B，SHA-256 `2311f123…`）经当前 ESO CLI 新建最小 `.eso`；发布仅测试 release sequence=4 version=v3-e2e-oldhost，签发临时令牌，经隧道运行同一个真实 `live_v3_readonly_begin`。
+- 结果仍 FAILED：Guard 仍在打开测试容器时提前退出1、未写就绪文件；因此“Host stub 太新”假设被否定，至少不是唯一原因。旧示例 `.eso` 在受控 profile 环境直启 Guard 成功，而新旧 Host 新生成的容器均失败，最可能差异在 **当前 ESO CLI 创建容器方式/传给 Host 的参数/容器格式版本** 或新测试容器与旧示例的容器头/ISO 写入层差异，需要抓 Guard/Host 命令行与启动日志逐层对比，不能继续猜 stub。
+- 第七轮测试 token 已撤销 `revoked=true`，本地测试 CK/令牌/容器已删除，隧道关闭。生产 signer 最新为测试 release sequence=4，无有效测试令牌；正式发布前清理/覆盖测试记录。
+- 未改动可执行文件/安装器；最终仍为上轮 89,327,547 字节 hash `43fa344d…`。
