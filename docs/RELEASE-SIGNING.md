@@ -157,4 +157,12 @@ node /opt/esov1-signer/admin-cli.cjs sign /root/release-request.json /root/relea
 - 域名 `https://Duanruian.dpdns.org:65535`，Let's Encrypt 证书 CN/SAN `duanruian.dpdns.org`，有效期至 2027-04-02；TLS1.3 实测。80/443 被上游拦截（备案/运营商策略），65535 已由安全组放通。
 - 证书通过 DNS-01 签发：Cloudflare 权威 NS（hal/daisy.ns.cloudflare.com）下 `_acme-challenge.duanruian.dpdns.org` TXT 验证。手动验证值已使用，后续 90 天续期需再次 DNS 验证/配置 Cloudflare API 自动续期。
 - nginx 仅监听 65535 HTTPS（另有 80 返回404，公网不可达）：唯一位置 `location = /v1/release/current` 仅 GET，`limit_except GET deny all` 反代到 `127.0.0.1:39181`；`/v1/admin/*`、`/health`、`/` 全部 404。外部实测无认证 `/v1/release/current` 返回后端 `{"error":"unauthorized"}` 401，管理/健康/根均 nginx 404，证书链默认验证通过。
-- 客户端领取 URL 配置为 `ESOV1_RELEASE_URL=https://Duanruian.dpdns.org:65535`（未写死进二进制；登录 UI 尚未自动注入 token/URL）。管理员接口仍只在本机回环，不经过公网 nginx。
+- 客户端领取 URL 默认为 `https://Duanruian.dpdns.org:65535`（可用环境变量 `ESOV1_RELEASE_URL` 覆盖用于自动化测试）；管理员接口仍只在本机回环，不经过公网 nginx。
+
+### 测试阶段 UI 领取令牌（内存 only）
+
+- `antitamper.rs` 默认领取地址改为 `https://Duanruian.dpdns.org:65535`（环境变量 `ESOV1_RELEASE_URL` 仍可覆盖用于自动化测试）。
+- 新增 Tauri 命令 `v3_set_grant(token)` / `v3_clear_grant`：只保存在进程内存的 `Zeroizing<String>`，替换/清除/退出登录时清零；不写 settings/localStorage/日志。设置页增加“v3 测试领取令牌”密码输入、保存、清除按钮；令牌可由管理员接口签发后手工粘贴，仅用于测试环境，不是正式账号自动签发。
+- 开启 ESOV1 反修改的 PureSurvive（Fabric）现在总是走 v3 `begin_readonly`，旧 v2 `ESOV1_WRITE_KEY` 覆盖层原型不再可达（Hope 仍明确拒绝）。
+- Rust 测试仍 **21 passed / 4 ignored**；前端构建通过。最终安装器 89,343,841 字节 SHA-256 `0c18fd488f6247089c6429fcd5e0ac02c3804413a073f62214b2814494227b19`；release 35,936,256 字节 SHA-256 `738990c4a2c885536c8d584b54e079d83d97c7e35630ecce8ad10e5f23da94ca`。
+- 尚未做正式账号自动获取 token；当前测试需管理员签发临时 token 并在设置中粘贴，而且测试 release 仍是 minimal dummy 容器，尚未完整 Minecraft 镜像启动。

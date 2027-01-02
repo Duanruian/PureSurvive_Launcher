@@ -5,7 +5,7 @@
 //! per-launch API key in a cleared/minimal environment.
 
 use crate::storage;
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use base64::Engine;
 use hmac::{Hmac, Mac};
 use reqwest::blocking::Client;
@@ -17,6 +17,7 @@ use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -24,6 +25,40 @@ type HmacSha256 = Hmac<Sha256>;
 const GUARD_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const HOST_STOP_TIMEOUT: Duration = Duration::from_secs(12);
+const V3_RELEASE_URL: &str = "https://Duanruian.dpdns.org:65535";
+
+/// Test-stage launch grant kept only in process memory. It is never written to
+/// settings/localStorage/logs and is zeroized on replacement/clear.
+static LAUNCH_GRANT: Mutex<Option<zeroize::Zeroizing<String>>> = Mutex::new(None);
+
+pub fn set_launch_grant(token: String) -> Result<()> {
+    let token = token.trim().to_string();
+    ensure!(token.len() >= 32, "领取令牌长度不足");
+    ensure!(token.is_ascii(), "领取令牌格式无效");
+    let mut grant = LAUNCH_GRANT
+        .lock()
+        .map_err(|_| anyhow!("领取令牌内存锁异常"))?;
+    *grant = Some(zeroize::Zeroizing::new(token));
+    Ok(())
+}
+
+pub fn clear_launch_grant() {
+    if let Ok(mut grant) = LAUNCH_GRANT.lock() {
+        *grant = None;
+    }
+}
+
+fn launch_grant() -> Result<String> {
+    if let Ok(grant) = LAUNCH_GRANT.lock() {
+        if let Some(token) = grant.as_ref() {
+            return Ok(token.as_str().to_string());
+        }
+    }
+    env::var("ESOV1_LAUNCHER_TOKEN")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .context("尚未在本会话保存 ESOV1 领取令牌，请登录/在设置中填写测试领取令牌")
+}
 
 const GUARD_ENV_ALLOWLIST: &[&str] = &[
     "SystemRoot",
@@ -247,11 +282,8 @@ pub fn begin_readonly() -> Result<Protection> {
     let base = env::var("ESOV1_RELEASE_URL")
         .ok()
         .filter(|value| !value.trim().is_empty())
-        .context("v3 启动器缺少 ESOV1_RELEASE_URL")?;
-    let token = env::var("ESOV1_LAUNCHER_TOKEN")
-        .ok()
-        .filter(|value| !value.is_empty())
-        .context("v3 启动器缺少登录领取令牌 ESOV1_LAUNCHER_TOKEN")?;
+        .unwrap_or_else(|| V3_RELEASE_URL.to_string());
+    let token = launch_grant()?;
     let lease =
         crate::release_access::fetch_current_release(&base, &token, crate::release::unix_now()?)?;
     let manifest = lease.manifest().clone();

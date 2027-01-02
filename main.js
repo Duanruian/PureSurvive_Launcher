@@ -276,6 +276,7 @@ $("#settings").onclick = () => {
         ${hope ? "" : `<label>启动时进入主菜单（联机）<input id="menu" type="checkbox" ${localStorage.menu === "1" ? "checked" : ""}></label>`}
         ${hope ? "" : `<label title="通过 ESOV1 2.0 加密容器与写回覆盖层保护游戏文件；仅在 PureSurvive（Fabric）生效">ESOV1 2.0 反修改<input id="antitamper" type="checkbox"></label>`}
       </div>
+      ${hope ? "" : `<div class="pane preference"><div><strong>v3 测试领取令牌</strong><small>仅保存在本次进程内存，不写入配置或 localStorage；退出登录/清除即丢弃</small><input id="v3Token" type="password" autocomplete="off" spellcheck="false" placeholder="管理员签发的单次测试领取令牌"></div><button class="pill" id="v3Save">保存</button><button class="reset" id="v3Clear" hidden>清除</button></div>`}
       <div class="pathNote"><span>切换目录不会迁移存档</span><button id="openDir">打开游戏目录</button></div>
       <div class="pane preference"><div><strong id="updateTitle">启动器更新</strong><small id="updateInfo"></small></div><button class="pill" id="updateLauncher"></button></div>
       <p id="prefsError" role="alert"></p>
@@ -387,6 +388,27 @@ $("#settings").onclick = () => {
       } finally {
         antitamper.disabled = false;
       }
+    };
+    const v3Token = $("#v3Token"),
+      v3Save = $("#v3Save"),
+      v3Clear = $("#v3Clear");
+    v3Save.onclick = async () => {
+      if (!app) return toastDesktop();
+      try {
+        await app.core.invoke("v3_set_grant", { token: v3Token.value });
+        v3Token.value = "";
+        v3Clear.hidden = false;
+        toast("测试领取令牌已保存到本次进程内存；退出登录会清除");
+      } catch (e) {
+        $("#prefsError").textContent = String(e);
+      }
+    };
+    v3Clear.onclick = async () => {
+      if (!app) return toastDesktop();
+      await app.core.invoke("v3_clear_grant");
+      v3Token.value = "";
+      v3Clear.hidden = true;
+      toast("已清除内存中的 v3 测试领取令牌");
     };
   }
   $("#openDir").onclick = (e) =>

@@ -58,6 +58,18 @@ let id=profile["id"].as_str().context("缺少角色 ID")?.to_owned();let token=v
 #[tauri::command]
 fn logout() {
     *ACCOUNT.lock().unwrap() = None
+    ;
+    antitamper::clear_launch_grant();
+}
+
+#[tauri::command]
+fn v3_set_grant(token: String) -> Result<(), String> {
+    antitamper::set_launch_grant(token).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+fn v3_clear_grant() {
+    antitamper::clear_launch_grant();
 }
 #[tauri::command]
 fn folder(hope: bool) -> Result<(), String> {
@@ -259,7 +271,9 @@ async fn launch(
         let account = ACCOUNT.lock().unwrap().clone().context("请先登录")?;
         let prefs=settings::load(hope)?;
         if prefs.antitamper { antitamper::ensure_launch_supported(hope)?; }
-        let v3_requested = prefs.antitamper && std::env::var_os("ESOV1_RELEASE_URL").is_some();
+        // Test stage always uses the signed-read-only v3 path when enabled;
+        // the legacy ESOV1_WRITE_KEY overlay prototype is no longer reachable.
+        let v3_requested = prefs.antitamper && !hope;
         if v3_requested { ensure!(prefs.java.is_none(), "v3 只读模式不允许自定义 Java，必须使用签名容器内的 Java"); }
         if let Some(java)=&prefs.java {settings::validate_java(java,hope)?;}
         let mut files: Vec<FileSpec> = serde_json::from_str(FILES)?;
@@ -424,10 +438,12 @@ async fn launch(
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            login,
-            logout,
-            folder,
-            launch,
+                login,
+                logout,
+                folder,
+                v3_set_grant,
+                v3_clear_grant,
+                launch,
             settings::preferences,
             settings::register,
             updater::launcher_update,

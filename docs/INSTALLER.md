@@ -17,9 +17,9 @@ cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo
 
 输出：
 
-- `artifacts\installer\PureSurvive-Setup-x64.exe`（v3 接线构建 89,330,856 字节，SHA-256 `f262311d7a0aa7d5c991fb20422a291b50c48020bc5a715c87797be42ac875f7`）
+- `artifacts\installer\PureSurvive-Setup-x64.exe`（v3 测试领取令牌 UI 构建 89,343,841 字节，SHA-256 `0c18fd488f6247089c6429fcd5e0ac02c3804413a073f62214b2814494227b19`）
 - `artifacts\installer\PureSurvive-Setup-x64.exe.sha256`
-- `release\PureSurvive-Windows-x64.zip` / 仓库根 `PureSurvive-Windows-x64.zip`（绿色包 113,031,896 字节）
+- `release\PureSurvive-Windows-x64.zip` / 仓库根 `PureSurvive-Windows-x64.zip`（绿色包 113,038,522 字节）
 
 `package.ps1` 把 `PureSurvive.exe`、`WebView2Loader.dll`、许可证、脱敏 Guard 基础文件复制到 `release\esov1\guard`，校验并展开 `src-tauri\esov1-runtime\win-x64.zip` 的自包含 .NET 9 运行时，重新生成列出全部发布文件的 `RELEASE-SHA256.txt`，最后打包 ZIP。输出安装器到独立 `artifacts\installer`，不放进 Vite 的 `dist`（否则会被 Tauri 再次嵌入程序）。
 
