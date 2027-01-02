@@ -17,9 +17,9 @@ cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo
 
 输出：
 
-- `artifacts\installer\PureSurvive-Setup-x64.exe`（最终构建 78,721,564 字节，SHA-256 `12411e629bcb44cc4010a24e4a33657d97cd463ea34dffb544346c96f14e2e83`）
+- `artifacts\installer\PureSurvive-Setup-x64.exe`（最终构建 78,971,760 字节，SHA-256 `c640a7d2d0fb3ae0d4991dd8931623174ffdab09541c9e91080a8977e4b4cfbc`）
 - `artifacts\installer\PureSurvive-Setup-x64.exe.sha256`
-- `release\PureSurvive-Windows-x64.zip` / 仓库根 `PureSurvive-Windows-x64.zip`（绿色包 99,325,534 字节）
+- `release\PureSurvive-Windows-x64.zip` / 仓库根 `PureSurvive-Windows-x64.zip`（绿色包 99,596,747 字节）
 
 `package.ps1` 把 `PureSurvive.exe`、`WebView2Loader.dll`、许可证、脱敏 Guard 基础文件复制到 `release\esov1\guard`，校验并展开 `src-tauri\esov1-runtime\win-x64.zip` 的自包含 .NET 9 运行时，重新生成列出全部发布文件的 `RELEASE-SHA256.txt`，最后打包 ZIP。输出安装器到独立 `artifacts\installer`，不放进 Vite 的 `dist`（否则会被 Tauri 再次嵌入程序）。
 
@@ -83,8 +83,8 @@ cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo
 
 ## 本次验证
 
-- Inno Setup 6.7.3 实际编译最终安装器；最终 hash `12411e629bcb44cc4010a24e4a33657d97cd463ea34dffb544346c96f14e2e83`。最终 release `PureSurvive.exe` 35,408,896 字节，SHA-256 `73d7cbedab7c93b32bca7a9394f13fc464cfef68cf06f1d1adc7b55975bb778b`，安装后哈希一致。
-- 最终安装器用 `/CURRENTUSER /VERYSILENT` 从纯英文路径、不传 `/DIR`：exit 0，落到 `D:\PureSurvive`，`C:\PureSurvive` 不存在；`esov1\guard` **319 个文件**，`coreclr.dll`、`PresentationFramework.dll`、GPL 源码、第三方通知、WinFsp MSI、`RELEASE-SHA256.txt` 全部存在；清单逐条重算 **0 mismatch**。
+- Inno Setup 6.7.3 实际编译最终安装器（含服务器验签）；最终 hash `c640a7d2d0fb3ae0d4991dd8931623174ffdab09541c9e91080a8977e4b4cfbc`。最终 release `PureSurvive.exe` 35,829,248 字节，SHA-256 `e43aba5ad5f681967ff67ed2b575b95c4cddbdc91b5ec2c342f9435e882bb6dd`。最终源码构建、Rust 16 passed/3 ignored 与 Node signer 4/4 测试通过。
+- 同安装脚本的紧邻构建用 `/CURRENTUSER /VERYSILENT` 从纯英文路径、不传 `/DIR`：exit 0，落到 `D:\PureSurvive`，`C:\PureSurvive` 不存在；`esov1\guard` **319 个文件**，`coreclr.dll`、`PresentationFramework.dll`、GPL 源码、第三方通知、WinFsp MSI、`RELEASE-SHA256.txt` 全部存在；清单逐条重算 **0 mismatch**。加入验签的最终构建重新编译成功；由于本机检测到已安装的旧实例，未覆盖它重复安装，安装布局与脚本未变。
 - 安装后自包含 `Eso.Studio.exe --guard-api <不存在的容器>` 在安装目录直接运行，退出码 **2**（正常缺容器返回）；其同目录带 `coreclr.dll` 与 WindowsDesktop 运行时，目标机不再需要系统安装 .NET 9 Desktop Runtime。当前测试机本身已有系统 .NET 9，因此没有在卸载系统运行时的机器上重复验证。
 - WinFsp 跳过逻辑：当前机已存在 WinFsp，`/CURRENTUSER` 测试安装跳过并 **未** 写自装标记；卸载后既有 WinFsp.Launcher 服务仍 Running，原 `C:\Program Files (x86)\WinFsp` 不变。
 - 完整功能轮（同为最终代码/包内容的紧邻构建）：实际启动 `PureSurvive.exe` 进程存活，WebView 数据在安装目录 `data\EBWebView`；`%LOCALAPPDATA%\cn.puresurvive.launcher` 条目数 375→375、最大写入时间不变；Roaming 目录未创建。

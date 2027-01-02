@@ -1,0 +1,7 @@
+{
+  "schema": "esov1.release-public-key.v1",
+  "alg": "Ed25519",
+  "keyId": "387c3767f55a77569b0951e07cfce1244a2c1da8398e2adc4ebdb3c9ae384ab5",
+  "spkiDerBase64url": "MCowBQYDK2VwAyEAAYKcRvI7ya-pstGhZySCn9ZU3_CjPcKjwQlpQ9ZwWPc",
+  "rawPublicKeyBase64url": "AYKcRvI7ya-pstGhZySCn9ZU3_CjPcKjwQlpQ9ZwWPc"
+}

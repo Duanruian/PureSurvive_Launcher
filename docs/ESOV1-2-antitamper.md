@@ -15,6 +15,7 @@
 3. 安装版已内置官方 WinFsp 2.1.25156 MSI，默认“运行环境”任务用管理员权限安装到 `<安装目录>\esov1\winfsp`；绿色 ZIP 或无管理员安装需自行安装 WinFsp 2.x。驱动必须在 Windows 注册系统服务，不能只靠复制 DLL 生效。
 4. 准备一个 ESOV1 2.0 `.eso` 写等级容器。建议用 ESOV1 2.0 Studio 将 PureSurvive 游戏目录/资源打包成容器。容器内容应与 PureSurvive 的受管文件布局一致。
 5. 设置环境变量 `ESOV1_WRITE_KEY` 为容器写入密钥。只在启动 PureSurvive 的进程环境中传入，不要写进仓库、前端、配置文件或截图。
+6. 放置服务器管理员签发的 `<安装目录>\data\eso\release-pure.signed.json`。启用反修改时强制验证 Ed25519 发布签名、容器 SHA-256/大小、受保护根及文件摘要；无签名、篡改、过期、回放或出现未列入清单的模组/作弊路径即拒绝启动。`mods` 不允许用户写入；详细协议与生产启用前仍需完成的 Guard 只读路径/服务端强制见 [RELEASE-SIGNING.md](RELEASE-SIGNING.md)。
 
 Guard 运行时已随分支放在 `src-tauri/esov1-guard/`，自包含 .NET 发布压缩包放在 `src-tauri/esov1-runtime/win-x64.zip`；`package.ps1` 校验压缩包哈希后解压覆盖到发布目录的 `esov1/guard/` 并生成 `RELEASE-SHA256.txt`。`RUNTIME-SHA256.txt` 记录基础 vendored 快照；`licenses/` 保留原 ESOV1 MIT/GPL 许可、GPL 对应源码、第三方许可及 `VENDORED-COMPONENTS.md` 映射；`prerequisites/` 是官方 WinFsp MSI 与说明。
 

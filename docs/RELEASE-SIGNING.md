@@ -1,0 +1,71 @@
+# ESOV1 服务器签名发布清单
+
+## 目标与安全边界
+
+ESOV1 的读/写/恢复密钥在 v2 格式中包裹同一个 DEK，因此只读密钥在密码学上也足以重新加密容器。靠隐藏客户端内的写密钥不能防住能够调试或反编译的玩家。本轮增加服务器 Ed25519 签名，把“修改权限”从客户端秘密改成服务器私钥授权：
+
+- 客户端只固定 Ed25519 公钥；私钥只在服务器 `/etc/esov1-signer/signing-key.pem`（root 0600，systemd credential）。
+- 服务器运行隔离的 Node 服务 `esov1-signer`，只监听本机回环 `127.0.0.1:39181`；DynamicUser、无 capabilities、ProtectSystem=strict、只允许回环 IP。公钥 keyId `387c3767f55a77569b0951e07cfce1244a2c1da8398e2adc4ebdb3c9ae384ab5`。
+- 管理员签名凭据 root-only，不在仓库、客户端或日志。普通客户端没有签名接口；直接连接公钥端点只能读公钥。
+- 服务只签 `esov1.release.v1` 的发布清单，不能签任意二进制或任意哈希。签发有单调全局 sequence，状态原子保存；重启不回退。
+- 原型实测服务器 `lastSequence=1`（该序号用于服务器自测夹具，不是正式发布）。
+
+## 清单内容与验签
+
+管理员提交 `esov1.sign-request.v1`，字段：
+
+```json
+{
+  "schema": "esov1.sign-request.v1",
+  "app": "puresurvive",
+  "version": "0.2.3",
+  "containerSha256": "<解锁前 .eso 文件 SHA-256>",
+  "containerSize": 123456,
+  "notAfter": 1800000000,
+  "protectedRoots": ["mods", "config", "resourcepacks", "shaderpacks"],
+  "files": [
+    { "path": "mods/example.jar", "size": 123, "sha256": "<明文文件 SHA-256>" }
+  ]
+}
+```
+
+实际受保护根由发布方按“任何可影响作弊面的路径都不可由用户修改”确定；`mods` 绝不允许用户写入或新增文件。只允许在受保护根内出现清单列出的普通文件；任何额外文件、缺失文件、替换、大小/哈希变化、符号链接都拒绝。根外文件不由本次本地校验判定，存档/选项等是否允许修改由发布策略决定，绝不能再把模组放入可写目录。路径必须相对、无 `..`、无反斜杠、无盘符，不允许嵌套根；每个文件必须位于某个受保护根下。服务端验证失败默认不签名。
+
+服务返回 `esov1.signed-release.v1` envelope：`payload` 是规范化 JSON（键排序、仅安全整数）的 base64url；签名输入为固定域分隔 `ESOV1-RELEASE-V1\n` + payload 字节；`signature` 为 Ed25519 原始签名 base64url。签名覆盖 app、version、keyId、sequence、issuedAt、notAfter、containerSha256/Size、protectedRoots 与全部文件元数据。
+
+客户端 `src-tauri/src/release.rs` 固定 `src-tauri/esov1-release-key.json` 的 raw 公钥/keyId，验证：
+
+1. envelope 的 schema、Ed25519、keyId 必须是固定服务器公钥；
+2. Ed25519 签名、payload schema/app/keyId、有效期、序号和路径规则；
+3. `.eso` 文件大小与 SHA-256 必须匹配签名清单；
+4. Guard 挂载后，逐项检查受保护根递归文件集合、大小、SHA-256，拒绝额外/缺失/符号链接/非普通文件；
+5. 全部通过才写 `<安装目录>\data\eso\release-sequence.json` 并允许继续启动。
+
+`antitamper.rs` 在启用 ESOV1 反修改时强制执行本流程，**没有未签名回退**：缺少 `<安装目录>\data\eso\release-pure.signed.json`、错误公钥、过期或序号回放都会在启动前失败关闭。没有服务器签名的旧测试容器将不能再开启反修改。
+
+## 管理员签名流程
+
+在服务器本机（通常经现有 SSH 通道）由 root 运行：
+
+```bash
+node /opt/esov1-signer/admin-cli.cjs sign /root/release-request.json /root/release.signed.json
+```
+
+`admin-cli.cjs` 从 `/etc/esov1-signer/admin-token` 读取凭据，只提交到回环，不打印 token 或私钥。将签好的 `release.signed.json` 通过安全发布渠道放到客户端的 `<安装目录>\data\eso\release-pure.signed.json`，不要公开管理员 token。正式发布应由受控发布机/CI在验证 `.eso` 与文件列表后提交；不要允许普通玩家触发签名，也不要把 ESOV1_WRITE_KEY 上传到 signer。
+
+服务器部署：
+
+- `/opt/esov1-signer/`：服务代码（root-owned 0755/0644，Node 20 标准库，无 npm 依赖）。
+- `/etc/esov1-signer/`：signing-key.pem 0600 root、admin-token 0600 root、public-key.json 0644。
+- `/etc/systemd/system/esov1-signer.service`：已启用并运行，监听 127.0.0.1:39181。
+- `/var/lib/esov1-signer/state.json`：单调 sequence，初始自测后为 1。
+- 仅新增独立服务，不改动现有 Minecraft/MCSManager/hope-signal。
+
+## 当前已验证 / 仍待完成
+
+- Node 标准库测试 4/4：规范 JSON、签名/篡改拒绝、路径/字段验证、管理员认证、HTTP 公钥、跨重启 sequence 单调。
+- Rust 测试用真实服务器生成的 sequence=1 冒烟 envelope 验签通过，公钥不匹配、篡改、过期/未来签发、回放、额外模组、修改哈希均拒绝。
+- 服务器服务 active，密钥/令牌权限 600 root，服务 DynamicUser，仅回环监听。
+- **这是第一层“不可变发布审批”**：当前 Guard 仍使用客户端环境变量中的写密钥和可写覆盖层，能写回任何被允许写入的挂载路径；所以签名可以阻止伪造容器在下次反修改启动时通过，但还不能在本次游戏会话中阻止被批准进程写入模组目录，也不能防止用户在运行期注入/内存修改。下一步必须把 Guard 挂载改为只读受保护根或路径级拒绝写入，并把合法存档/选项放进明确的可写白名单路径；同时游戏服务器在线校验发布序号、受保护状态和玩家行为，不能只信本地验签回执。
+- 本地 sequence 状态文件由用户可控制，可被删除以尝试旧清单回放；服务器必须保存并强制最新签名序号/发布策略，离线本地状态只提高随手回滚成本。
+- 目前只签了服务器自测冒烟文档，尚无真实 `.eso` 的生产签名清单；需要真实容器、经授权的明文受保护文件列表和管理员签发后才能在生产启用。

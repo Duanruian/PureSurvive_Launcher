@@ -153,6 +153,16 @@ pub fn begin(hope: bool) -> Result<Protection> {
             container.display()
         );
     }
+    // The server signature is the write-authority root. It is checked before
+    // any decryption/write key is used, and again over protected plaintext
+    // after mounting. There is deliberately no unsigned fallback.
+    let manifest = crate::release::load_and_verify(
+        &crate::release::manifest_path()?,
+        crate::release::unix_now()?,
+    )?;
+    manifest.verify_container(&container)?;
+    let sequence_path = crate::release::state_path()?;
+    crate::release::check_sequence(&manifest, &sequence_path)?;
     let mount_path = mount_path()?;
     if let Some(parent) = mount_path.parent() {
         fs::create_dir_all(parent).context("无法创建 ESOV1 挂载点的父目录")?;
@@ -171,6 +181,16 @@ pub fn begin(hope: bool) -> Result<Protection> {
         let mounted = guard
             .mount(&mount_path)
             .context("ESOV1 2.0 反修改挂载失败")?;
+        let post_mount = (|| -> Result<()> {
+            manifest.verify_mount(Path::new(&mounted))?;
+            crate::release::commit_sequence(&manifest, &sequence_path)?;
+            Ok(())
+        })();
+        if let Err(error) = post_mount {
+            let _ = guard.unmount(false);
+            let _ = guard.shutdown();
+            return Err(error.context("服务器签名的受保护模组/路径校验失败，拒绝启动"));
+        }
         Ok(Protection {
             guard,
             child: None,

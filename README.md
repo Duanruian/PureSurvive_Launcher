@@ -57,6 +57,8 @@ PureSurvive 26.3 的「启动器设置」新增「ESOV1 2.0 反修改」开关�
 
 许可：ESOV1 原始工程为路径式双许可，默认 MIT；`Eso.Core`、`Eso.Protocol` 为 GPL-3.0-only，`Eso.Protocol` 依赖 `Eso.Core`。本分支随 `esov1/guard/licenses` 附了 MIT/GPL 全文、GPL 对应源码 `licenses/source`、第三方通知（Markdig、Konscious、WebView2、WinFsp.Native、WinFsp、.NET）及组件映射 `VENDORED-COMPONENTS.md`。Rust 启动器自身是 MIT（`esov1-rs/LICENSE`）；PureSurvive 的 Rust 接入层沿用仓库根 Apache-2.0。WinFsp 的 FLOSS exception 条件与 WebView2 等组件混用的法律边界见组件映射，正式发布前请自行做法律审查。
 
+反修改启动还强制校验服务器 Ed25519 签名发布清单（`data\eso\release-pure.signed.json`）：受保护路径必须与签名清单精确一致，`mods` 不允许用户新增/替换/修改，容器 `SHA-256`/大小也必须匹配；未签名、错密钥、过期、被篡改或序号回放均失败关闭。服务器私钥只在隔离 signer 服务中，客户端只固定公钥。协议、管理流程和当前边界见 [服务器签名发布清单](docs/RELEASE-SIGNING.md)。
+
 ## 安装程序、路径与更新
 
 安装脚本位于 `installer\PureSurvive.iss`，构建入口 `installer\build-installer.ps1`（需要 Inno Setup 6.7+ 与已执行 `package.ps1` 的完整 `release\`）。输出为 `artifacts\installer\PureSurvive-Setup-x64.exe` 与同名 `.sha256`（独立于 Vite 的 `dist` 前端目录，避免被再次嵌入）。

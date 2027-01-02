@@ -1,0 +1,7 @@
+{
+  "schema": "esov1.signed-release.v1",
+  "alg": "Ed25519",
+  "keyId": "387c3767f55a77569b0951e07cfce1244a2c1da8398e2adc4ebdb3c9ae384ab5",
+  "payload": "eyJhcHAiOiJwdXJlc3Vydml2ZSIsImNvbnRhaW5lclNoYTI1NiI6IjY4YTBmZjdhMzI4OWY1NzQzMjkwYmIyMjczYzk3MDMxNDFiYWY5YzVlNDk4MTc2YzcxNWFhOWU3ODRiMjJkMjEiLCJjb250YWluZXJTaXplIjoxLCJmaWxlcyI6W10sImlzc3VlZEF0IjoxNzk4ODYxODI1LCJrZXlJZCI6IjM4N2MzNzY3ZjU1YTc3NTY5YjA5NTFlMDdjZmNlMTI0NGEyYzFkYTgzOThlMmFkYzRlYmRiM2M5YWUzODRhYjUiLCJub3RBZnRlciI6MTgzMDM5NzgyMiwicHJvdGVjdGVkUm9vdHMiOlsibW9kcyJdLCJzY2hlbWEiOiJlc292MS5yZWxlYXNlLnYxIiwic2VxdWVuY2UiOjEsInZlcnNpb24iOiJzZXJ2ZXItc21va2UifQ",
+  "signature": "PywAs3gaZ00k8bIHnpW9r2-2FSyugy2vANYit9tCvNqfxbHpfociG0o9y1YqMR4zqXm25YEafuo-78Gf6BAXAA"
+}

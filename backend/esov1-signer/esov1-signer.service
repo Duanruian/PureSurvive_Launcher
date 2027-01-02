@@ -1,0 +1,40 @@
+[Unit]
+Description=ESOV1 release manifest signer
+After=network.target
+Documentation=https://github.com/Duanruian/PureSurvive_Launcher/tree/PureSurvive_LauncherEsoFPS
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=esov1-signer
+StateDirectoryMode=0700
+LoadCredential=signing_key:/etc/esov1-signer/signing-key.pem
+LoadCredential=admin_token:/etc/esov1-signer/admin-token
+Environment=ESOV1_SIGNER_PORT=39181
+Environment=ESOV1_SIGNER_STATE=/var/lib/esov1-signer
+ExecStart=/opt/node-v20.11.0-linux-x64/bin/node /opt/esov1-signer/server.cjs
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1
+MemoryMax=128M
+TasksMax=32
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

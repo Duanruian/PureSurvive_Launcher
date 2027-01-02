@@ -1,0 +1,9 @@
+{
+  "name": "esov1-signer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ed25519 release manifest signer for PureSurvive/ESOV1",
+  "scripts": {
+    "test": "node --test test/*.test.cjs"
+  }
+}
