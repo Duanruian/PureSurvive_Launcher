@@ -136,3 +136,11 @@ node /opt/esov1-signer/admin-cli.cjs sign /root/release-request.json /root/relea
 - 结果仍 FAILED：Guard 仍在打开测试容器时提前退出1、未写就绪文件；因此“Host stub 太新”假设被否定，至少不是唯一原因。旧示例 `.eso` 在受控 profile 环境直启 Guard 成功，而新旧 Host 新生成的容器均失败，最可能差异在 **当前 ESO CLI 创建容器方式/传给 Host 的参数/容器格式版本** 或新测试容器与旧示例的容器头/ISO 写入层差异，需要抓 Guard/Host 命令行与启动日志逐层对比，不能继续猜 stub。
 - 第七轮测试 token 已撤销 `revoked=true`，本地测试 CK/令牌/容器已删除，隧道关闭。生产 signer 最新为测试 release sequence=4，无有效测试令牌；正式发布前清理/覆盖测试记录。
 - 未改动可执行文件/安装器；最终仍为上轮 89,327,547 字节 hash `43fa344d…`。
+
+### v3 第八轮：真实 begin_readonly 端到端通过，定位 ASCII 运行时路径限制
+
+- 对照：用当前 Host 新建最小测试容器，在纯 ASCII 运行时目录直启普通权限 Guard，就绪并解锁 `writable=false` 成功；同样的容器在含中文工作区的 Cargo 调试输出路径（`...\eso文件系统\...\target\debug\...\runtime\guard-...`）失败。因此剩余根因是 **Host 单文件/SChannel 不支持非 ASCII 运行时根路径**，不是 Host stub/容器/签名/CK。
+- 将已编译的测试二进制复制到纯 ASCII `D:\ESOV1-tools\v3-ascii-run`，data/runtime 缓存随 exe 以 ASCII 路径创建；重新发布仅测试 release sequence=5 version=v3-e2e-ascii，签发临时令牌，经 SSH 隧道执行 `puresurvive-test.exe antitamper::tests::live_v3_readonly_begin --ignored --exact`：**1 passed, 0 failed**（9.75s），真实走完 `fetch_current_release → 固定公钥验签 → CK → 普通权限 Guard 启动 → 只读解锁/挂载 → 服务器清单/受保护 mods 校验 → 写保护拒绝 → 只读 unmount`，挂载点自动清理。
+- 生产默认安装 `D:\PureSurvive` 为 ASCII；但用户若选择非 ASCII 安装路径，Guard runtime cache 将含中文并可能失败。发布要求/错误提示应限制 ASCII 安装目录或后续实现短路径/ASCII-safe 缓存；本轮未修改该路径选择逻辑，只记录限制。
+- 第八轮测试 token 已撤销 `revoked=true`，本地测试 CK/令牌/容器/ASCII 二进制副本已删除，隧道关闭。生产 signer 最新为测试 release sequence=5，无有效 token；正式发布前清理/覆盖测试记录。
+- 仍未实际启动 Minecraft 客户端/登录 UI/公网 HTTPS/正式 v3 `.eso`；基础只读启动链已端到端通过。
