@@ -60,6 +60,7 @@ pub struct Protection {
     guard: GuardClient,
     child: Option<Child>,
     mount_path: PathBuf,
+    release_manifest: crate::release::ReleaseManifest,
     mounted: bool,
     client_approved: bool,
     finished: bool,
@@ -68,6 +69,15 @@ pub struct Protection {
 impl Protection {
     pub fn game_dir(&self) -> &Path {
         &self.mount_path
+    }
+
+    /// Re-check the server-signed protected paths after all mirror downloads and
+    /// installs, immediately before the JVM is allowed to start. Verification
+    /// before mounting is not sufficient because install() may replace files.
+    pub fn verify_release(&self, dir: &Path) -> Result<()> {
+        self.release_manifest
+            .verify_mount(dir)
+            .context("下载完成后服务器签名发布校验失败，拒绝启动 Minecraft 客户端")
     }
 
     pub fn approve_client(&mut self, pid: u32) -> Result<()> {
@@ -195,6 +205,7 @@ pub fn begin(hope: bool) -> Result<Protection> {
             guard,
             child: None,
             mount_path: PathBuf::from(mounted),
+            release_manifest: manifest,
             mounted: true,
             client_approved: false,
             finished: false,

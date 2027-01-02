@@ -43,6 +43,15 @@ ESOV1 的读/写/恢复密钥在 v2 格式中包裹同一个 DEK，因此只读�
 
 `antitamper.rs` 在启用 ESOV1 反修改时强制执行本流程，**没有未签名回退**：缺少 `<安装目录>\data\eso\release-pure.signed.json`、错误公钥、过期或序号回放都会在启动前失败关闭。没有服务器签名的旧测试容器将不能再开启反修改。
 
+### Minecraft 客户端是运行时从镜像拉取的
+
+仓库不包含 Minecraft/Fabric 客户端源码。`mc.json` 是 Mojang 26.3 元数据（主类 `net.minecraft.client.main.Main`，`downloads.client` SHA-1 `e877b6a07acd633fb3bb475002175cec036e7b87`，41,483,720 字节）；`fabric.json` 是 Fabric Loader 0.20.1 元数据；`lock.cjs` 在开发/构建时把它们和 Modrinth 项目 API 转成 `src-tauri/files.json`（83 项）：
+
+- 74 项来自 Bmclapi2：Minecraft `client.jar`、Fabric Loader、72 个库、authlib-injector `agent.jar` 和资源索引等；1 项 Adoptium JRE 来自清华 TUNA；7 个模组 + 1 个光影来自 `mod.mcimirror.top`。
+- 运行时 `main.rs` 把 `files.json` `include_str!` 编译进程序；`FileSpec.ensure` 下载到临时文件，按 40/64/128 位十六进制选择 SHA-1/SHA-256/SHA-512 校验后原子落盘；`check()` 检查 `mods/shaderpacks/resourcepacks` 白名单、额外文件、链接、哈希；启动前重建固定 classpath，逐个校验 wanted 文件并固定 JVM 参数/移除可注入环境。`mc.json`/`fabric.json` 原始上游 URL 不是运行时直接信任源。
+- 这些哈希是本地编译进来的完整性根，能防普通镜像篡改下载内容，但**不是服务器签名**：能改启动器或运行自定义启动器的人可以同时改 `files.json`/跳过检查。要冒充“官方客户端”，生产签名清单必须覆盖最终下载的全部客户端组件，而不只是 `.eso` 或 `mods`：至少 `mods`（精确集合）、`libs`（含 `client.jar`、Fabric Loader、全部库）、`agent.jar`、`java.zip`、`shaderpacks`、`resourcepacks`，以及资源索引/需要的 assets。服务器还应校验客户端版本/发布序号或做运行期验证，不能只信任本机验签回执。
+- **本轮已修时序绕过**：原验签发生在 `antitamper::begin`（挂载之后），随后 `launch()` 才执行 `install()` 从不同镜像下载/替换文件再启动 JVM，验签后替换不受保护。现在 `Protection.verify_release(&dir)` 在 `install()` 完成、JVM 启动之前再次逐项验证服务器清单；失败会 Drop Protection 丢弃覆盖层并拒绝启动。`java.zip` 通过签名/哈希校验后才解压到临时目录；临时目录解压后的 JVM 文件仍需服务器运行期验证或更严格受控运行时，因为本机用户仍可控制自己的临时目录。
+
 ## 管理员签名流程
 
 在服务器本机（通常经现有 SSH 通道）由 root 运行：

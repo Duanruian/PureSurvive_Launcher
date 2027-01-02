@@ -292,6 +292,12 @@ async fn launch(
         let dir = protection.as_ref().map(|p| p.game_dir().to_path_buf()).unwrap_or(dir);
         install(&dir, &files, &mods, threads, progress)?;
         progress("启动前校验".into());
+        if let Some(protection) = protection.as_ref() {
+            // install() has just downloaded/replaced client.jar, libraries, mods
+            // and runtime files from mirrors. Verify the exact protected set
+            // against the server-signed manifest again before the JVM starts.
+            protection.verify_release(&dir)?;
+        }
         let runtime = tempfile::tempdir_in(&dir)?;
         let executable=if let Some(path)=prefs.java {path} else {
         let java = fs::read(dir.join("java.zip"))?;
