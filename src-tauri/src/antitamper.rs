@@ -493,6 +493,7 @@ pub fn strip_private_env(command: &mut Command) {
 }
 
 fn spawn_guard(runtime: &Path, container: &Path, api_key: &str) -> Result<Child> {
+    ensure_ascii_runtime(runtime)?;
     let mut command = Command::new(runtime.join("Eso.Studio.exe"));
     command
         .current_dir(runtime)
@@ -530,6 +531,19 @@ fn spawn_guard(runtime: &Path, container: &Path, api_key: &str) -> Result<Child>
     command.spawn().context(
         "无法启动 ESOV1 2.0 Guard 宿主（需要 Windows x64 与 WinFsp；.NET 运行时已随安装包内置）",
     )
+}
+
+/// The ESOV1 Host's single-file/SChannel bootstrap currently fails when its
+/// runtime root contains non-ASCII characters (observed 0x8009030D). Fail with
+/// an actionable message before spawning instead of leaving a TLS error.
+fn ensure_ascii_runtime(runtime: &Path) -> Result<()> {
+    if !runtime.to_string_lossy().is_ascii() {
+        bail!(
+            "ESOV1 Guard 运行时路径包含非 ASCII 字符（当前 v3 Host 限制）：{}。请把 PureSurvive 安装到纯英文路径后重试。",
+            runtime.display()
+        );
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -898,5 +912,16 @@ mod tests {
             .approve_client(999_999)
             .expect("read-only approval is a no-op");
         protection.finish(false).expect("unmount read-only");
+    }
+
+    #[test]
+    fn guard_runtime_path_must_be_ascii_for_v3_host() {
+        assert!(
+            ensure_ascii_runtime(Path::new(r"D:\PureSurvive\data\eso\runtime\guard-123")).is_ok()
+        );
+        let error = ensure_ascii_runtime(Path::new("D:\\游戏\\data\\eso\\runtime\\guard-123"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("非 ASCII"));
     }
 }

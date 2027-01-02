@@ -17,9 +17,9 @@ cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo
 
 输出：
 
-- `artifacts\installer\PureSurvive-Setup-x64.exe`（v3 接线构建 89,327,547 字节，SHA-256 `43fa344d45672c0736cc413cb9b92ab96ffa18fafcf52e0dd8b98535448289f5`）
+- `artifacts\installer\PureSurvive-Setup-x64.exe`（v3 接线构建 89,330,856 字节，SHA-256 `f262311d7a0aa7d5c991fb20422a291b50c48020bc5a715c87797be42ac875f7`）
 - `artifacts\installer\PureSurvive-Setup-x64.exe.sha256`
-- `release\PureSurvive-Windows-x64.zip` / 仓库根 `PureSurvive-Windows-x64.zip`（绿色包 113,031,939 字节）
+- `release\PureSurvive-Windows-x64.zip` / 仓库根 `PureSurvive-Windows-x64.zip`（绿色包 113,031,896 字节）
 
 `package.ps1` 把 `PureSurvive.exe`、`WebView2Loader.dll`、许可证、脱敏 Guard 基础文件复制到 `release\esov1\guard`，校验并展开 `src-tauri\esov1-runtime\win-x64.zip` 的自包含 .NET 9 运行时，重新生成列出全部发布文件的 `RELEASE-SHA256.txt`，最后打包 ZIP。输出安装器到独立 `artifacts\installer`，不放进 Vite 的 `dist`（否则会被 Tauri 再次嵌入程序）。
 
@@ -83,7 +83,7 @@ cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo
 
 ## 本次验证
 
-- Inno Setup 6.7.3 实际编译本轮安装器（含 asInvoker Guard 运行时、v3 启动接线与受控 profile 环境）；hash `43fa344d45672c0736cc413cb9b92ab96ffa18fafcf52e0dd8b98535448289f5`。本轮 release `PureSurvive.exe` 35,934,208 字节，SHA-256 `0d6d006f064b8e35dd2755d4d5e6018b4ab2d2a294ce43cd6ca6decaa9db9deb`。Rust `20 passed/4 ignored`、Node signer `5/5`；受控环境对照验证 Host TLS 成功，完整实时测试未重跑。
+- Inno Setup 6.7.3 实际编译本轮安装器（含 ASCII 运行时路径预检）；hash `f262311d7a0aa7d5c991fb20422a291b50c48020bc5a715c87797be42ac875f7`。本轮 release `PureSurvive.exe` 35,932,672 字节，SHA-256 `3d6251e08858a96f76642692b84b847f907897d460b87d55afdf16800b742f11`。Rust `21 passed/4 ignored`、Node signer `5/5`；ASCII 路径下真实 begin_readonly 已通过。
 - 同安装脚本的紧邻构建用 `/CURRENTUSER /VERYSILENT` 从纯英文路径、不传 `/DIR`：exit 0，落到 `D:\PureSurvive`，`C:\PureSurvive` 不存在；`esov1\guard` **319 个文件**，`coreclr.dll`、`PresentationFramework.dll`、GPL 源码、第三方通知、WinFsp MSI、`RELEASE-SHA256.txt` 全部存在；清单逐条重算 **0 mismatch**。加入验签的最终构建重新编译成功；由于本机检测到已安装的旧实例，未覆盖它重复安装，安装布局与脚本未变。
 - 安装后自包含 `Eso.Studio.exe --guard-api <不存在的容器>` 在安装目录直接运行，退出码 **2**（正常缺容器返回）；其同目录带 `coreclr.dll` 与 WindowsDesktop 运行时，目标机不再需要系统安装 .NET 9 Desktop Runtime。当前测试机本身已有系统 .NET 9，因此没有在卸载系统运行时的机器上重复验证。
 - WinFsp 跳过逻辑：当前机已存在 WinFsp，`/CURRENTUSER` 测试安装跳过并 **未** 写自装标记；卸载后既有 WinFsp.Launcher 服务仍 Running，原 `C:\Program Files (x86)\WinFsp` 不变。

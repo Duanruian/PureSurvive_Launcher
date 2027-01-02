@@ -144,3 +144,10 @@ node /opt/esov1-signer/admin-cli.cjs sign /root/release-request.json /root/relea
 - 生产默认安装 `D:\PureSurvive` 为 ASCII；但用户若选择非 ASCII 安装路径，Guard runtime cache 将含中文并可能失败。发布要求/错误提示应限制 ASCII 安装目录或后续实现短路径/ASCII-safe 缓存；本轮未修改该路径选择逻辑，只记录限制。
 - 第八轮测试 token 已撤销 `revoked=true`，本地测试 CK/令牌/容器/ASCII 二进制副本已删除，隧道关闭。生产 signer 最新为测试 release sequence=5，无有效 token；正式发布前清理/覆盖测试记录。
 - 仍未实际启动 Minecraft 客户端/登录 UI/公网 HTTPS/正式 v3 `.eso`；基础只读启动链已端到端通过。
+
+### v3 第九轮：非 ASCII 运行时路径显式预检
+
+- `spawn_guard` 新增 `ensure_ascii_runtime`：发现运行时路径含非 ASCII 时，在启动 Host 前直接报“当前 v3 Host 限制…请安装到纯英文路径”，不再显示模糊 SChannel 0x8009030D。
+- 单元测试 `guard_runtime_path_must_be_ascii_for_v3_host` 通过；Rust **21 passed / 4 ignored**。
+- 最终安装器重建：89,330,856 字节 SHA-256 `f262311d7a0aa7d5c991fb20422a91b50c48020bc5a715c87797be42ac875f7`；release 35,932,672 字节 SHA-256 `3d6251e08858a96f76642692b84b847f907897d460b87d55afdf16800b742f11`。
+- 基础只读链（领取 CK/验签/普通 Guard/只读挂载/写拒绝）已在 ASCII 路径端到端通过；仍缺 Tauri 登录 UI、公网 HTTPS、实际 Minecraft 进程启动/正式 v3 `.eso`。
