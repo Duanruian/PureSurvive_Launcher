@@ -1,0 +1,4 @@
+# Keep official third-party license/notice texts verbatim, including their
+# original trailing spaces and final blank lines.
+src-tauri/esov1-guard/licenses/third-party/*.txt whitespace=-trailing-space,-blank-at-eof
+src-tauri/esov1-guard/licenses/WinFsp-LICENSE.txt whitespace=-trailing-space,-blank-at-eof

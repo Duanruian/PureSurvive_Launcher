@@ -17,5 +17,7 @@ build/
 /release/esov1/
 /artifacts/
 
-# ESOV1 2.0 Guard runtime is the only tracked binary payload.
+# ESOV1 2.0 Guard runtime and its self-contained .NET runtime archive are the
+# only tracked binary payloads.
 !src-tauri/esov1-guard/**
+!src-tauri/esov1-runtime/**

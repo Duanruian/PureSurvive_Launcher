@@ -10,13 +10,13 @@
 
 ## 运行前置
 
-1. Windows x64。
-2. 安装 WinFsp 2.x（Guard 挂载驱动）。
-3. 安装 .NET 9 Desktop Runtime（`Eso.Studio.exe --guard-api` 使用原 WPF/Guard 宿主）。
+1. Windows x64 与 WebView2 Runtime（WebView2 是 Windows/Tauri 系统组件，安装包仍带 Loader DLL）。
+2. 安装版已内置自包含 .NET 9 Guard 运行时（`esov1/guard` 中约 163 MB 解压文件），不需要系统另装 .NET 9 Desktop Runtime。
+3. 安装版已内置官方 WinFsp 2.1.25156 MSI，默认“运行环境”任务用管理员权限安装到 `<安装目录>\esov1\winfsp`；绿色 ZIP 或无管理员安装需自行安装 WinFsp 2.x。驱动必须在 Windows 注册系统服务，不能只靠复制 DLL 生效。
 4. 准备一个 ESOV1 2.0 `.eso` 写等级容器。建议用 ESOV1 2.0 Studio 将 PureSurvive 游戏目录/资源打包成容器。容器内容应与 PureSurvive 的受管文件布局一致。
 5. 设置环境变量 `ESOV1_WRITE_KEY` 为容器写入密钥。只在启动 PureSurvive 的进程环境中传入，不要写进仓库、前端、配置文件或截图。
 
-Guard 运行时已随分支放在 `src-tauri/esov1-guard/`，`package.ps1` 会把它复制到发布目录的 `esov1/guard/` 并打入 ZIP。`RUNTIME-SHA256.txt` 记录了运行时哈希和许可文件；`licenses/` 保留原 ESOV1 许可。
+Guard 运行时已随分支放在 `src-tauri/esov1-guard/`，自包含 .NET 发布压缩包放在 `src-tauri/esov1-runtime/win-x64.zip`；`package.ps1` 校验压缩包哈希后解压覆盖到发布目录的 `esov1/guard/` 并生成 `RELEASE-SHA256.txt`。`RUNTIME-SHA256.txt` 记录基础 vendored 快照；`licenses/` 保留原 ESOV1 MIT/GPL 许可、GPL 对应源码、第三方许可及 `VENDORED-COMPONENTS.md` 映射；`prerequisites/` 是官方 WinFsp MSI 与说明。
 
 ## 开启方式
 
@@ -24,7 +24,7 @@ Guard 运行时已随分支放在 `src-tauri/esov1-guard/`，`package.ps1` 会�
 
    ```powershell
    $env:ESOV1_WRITE_KEY = '<你的容器写入密钥>'
-   $env:ESOV1_CONTAINER_PATH = '<绝对路径>\pure.eso' # 可选：默认在启动器本地数据目录的 ESOV1\containers\pure.eso
+   $env:ESOV1_CONTAINER_PATH = '<绝对路径>\pure.eso' # 可选：默认在 <安装目录>\data\eso\containers\pure.eso
    .\PureSurvive.exe
    ```
 
@@ -78,6 +78,6 @@ cargo build --release --locked --features custom-protocol
 
 ## 验收边界
 
-本分支已在此环境完成 Rust 单元测试、release 编译、前端构建与 JavaScript 语法检查；未在目标机器完成真实 WinFsp + 真实 `.eso` 写等级容器 + 完整下载安装 + 游戏退出的端到端验收。发布前请用测试容器确认挂载、写回、拒绝未登记进程、丢弃异常改动，以及 .NET 9 Desktop Runtime/WinFsp 已安装；真实凭据不得进入日志或提交。
+本分支已在此环境完成 Rust 单元测试、release 编译、前端构建与 JavaScript 语法检查；自包含 Guard 运行时实测缺容器按预期退出 2。未在目标机器完成真实 WinFsp + 真实 `.eso` 写等级容器 + 完整下载安装 + 游戏退出的端到端验收。发布前请用测试容器确认挂载、写回、拒绝未登记进程、丢弃异常改动，以及内置 WinFsp 已安装/注册；真实凭据不得进入日志或提交。
 
 上游的 `src-tauri/helper/hope.exe` 由 `.gitignore` 排除且不在本分支。本次环境没有 PyInstaller 生成的该助手，验证编译/测试时只在未入库的工作树中放置了占位文件，因此**没有验证 Hope 助手运行，也没有生成最终发布 ZIP**；正式构建仍须按根 README 的说明生成完整助手，再执行 `package.ps1`。

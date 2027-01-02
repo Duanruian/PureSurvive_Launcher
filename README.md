@@ -51,17 +51,19 @@ Java 21+ 服务源码和 systemd 单元位于 `backend/`。服务器工作目录
 
 ## ESOV1 2.0 反修改（可选，默认关闭）
 
-PureSurvive 26.3 的「启动器设置」新增「ESOV1 2.0 反修改」开关。启用后，既有安装/校验/启动流程改在 ESOV1 Guard 挂载目录执行：启动前解锁并挂载 `.eso` 容器，游戏进程登记白名单，正常退出才写回；失败、异常退出或未登记时丢弃覆盖层。`ESOV1_WRITE_KEY` 只从进程环境读取，不进入前端/配置/日志，也不传给游戏子进程。Guard 运行时随发布包中的 `esov1/guard` 分发。
+PureSurvive 26.3 的「启动器设置」新增「ESOV1 2.0 反修改」开关。启用后，既有安装/校验/启动流程改在 ESOV1 Guard 挂载目录执行：启动前解锁并挂载 `.eso` 容器，游戏进程登记白名单，正常退出才写回；失败、异常退出或未登记时丢弃覆盖层。`ESOV1_WRITE_KEY` 只从进程环境读取，不进入前端/配置/日志，也不传给游戏子进程。Guard 运行时随发布包中的 `esov1/guard` 分发；安装版内置自包含 .NET 9 Guard 运行时（含 WindowsDesktop），无需系统另装 .NET 9。
 
-需要 Windows x64、WinFsp 2.x、.NET 9 Desktop Runtime 与真实 ESOV1 2.0 写等级容器。当前仅支持 PureSurvive（Fabric）直接启动；Hope and Despair 由 Python 助手间接启动，不在本分支保护范围。完整配置、安全边界、验证结果与真机验收项见 [ESOV1 2.0 接入说明](docs/ESOV1-2-antitamper.md)。
+安装器还内置官方 WinFsp 2.1.25156 MSI；默认勾选的“运行环境”任务以管理员权限把驱动装到 `<安装目录>\esov1\winfsp`（驱动注册为系统服务）。使用 `/CURRENTUSER` 或取消该任务时不会装驱动，需另行安装 WinFsp。仍需要真实 ESOV1 2.0 写等级容器与写密钥。当前仅支持 PureSurvive（Fabric）直接启动；Hope and Despair 由 Python 助手间接启动，不在本分支保护范围。完整配置、安全边界、验证结果与真机验收项见 [ESOV1 2.0 接入说明](docs/ESOV1-2-antitamper.md)。
+
+许可：ESOV1 原始工程为路径式双许可，默认 MIT；`Eso.Core`、`Eso.Protocol` 为 GPL-3.0-only，`Eso.Protocol` 依赖 `Eso.Core`。本分支随 `esov1/guard/licenses` 附了 MIT/GPL 全文、GPL 对应源码 `licenses/source`、第三方通知（Markdig、Konscious、WebView2、WinFsp.Native、WinFsp、.NET）及组件映射 `VENDORED-COMPONENTS.md`。Rust 启动器自身是 MIT（`esov1-rs/LICENSE`）；PureSurvive 的 Rust 接入层沿用仓库根 Apache-2.0。WinFsp 的 FLOSS exception 条件与 WebView2 等组件混用的法律边界见组件映射，正式发布前请自行做法律审查。
 
 ## 安装程序、路径与更新
 
 安装脚本位于 `installer\PureSurvive.iss`，构建入口 `installer\build-installer.ps1`（需要 Inno Setup 6.7+ 与已执行 `package.ps1` 的完整 `release\`）。输出为 `artifacts\installer\PureSurvive-Setup-x64.exe` 与同名 `.sha256`（独立于 Vite 的 `dist` 前端目录，避免被再次嵌入）。
 
-- 安装界面为简体中文，默认选择从 D 开始的首个本地固定磁盘的 `PureSurvive` 目录，不使用系统盘 C 作为默认值。
+- 安装界面为简体中文，默认选择从 D 开始的首个本地固定磁盘的 `PureSurvive` 目录，不使用系统盘 C 作为默认值；因默认安装 WinFsp 驱动，安装/更新会弹出 UAC，使用 `/CURRENTUSER` 可进行不安装驱动的当前用户安装。
 - 安装器使用固定 AppId，安装版带 `.installed` 标记；后续安装包可原位覆盖程序与 Guard 运行时，保留 `data`，卸载也不会删除 `data`。
-- 安装、设置、游戏、容器/Guard 缓存、更新包均在安装目录的 `data` 下，不读写 `%APPDATA%` / `%LOCALAPPDATA%`。请不要把程序放到只读目录。
+- 安装、设置、游戏、容器/Guard 缓存、更新包、Guard 自包含运行时、许可与对应源码均在安装目录下，应用持久数据不读写 `%APPDATA%` / `%LOCALAPPDATA%`。请不要把程序放到只读目录。
 - `package.ps1` 生成绿色 ZIP；`build-installer.ps1` 生成安装程序。发布新版本时请同时上传 `PureSurvive-Setup-x64.exe` 和 `PureSurvive-Windows-x64.zip`；GitHub 的 SHA-256 digest 是自动更新校验依据。
 
 完整安装/更新/验证说明见 [安装与更新说明](docs/INSTALLER.md)。

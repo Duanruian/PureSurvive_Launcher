@@ -1,4 +1,4 @@
-# PureSurvive 安装程序与更新
+# PureSurvive 安装程序、内置环境与更新
 
 分支 `PureSurvive_LauncherEsoFPS` 的 Windows x64 安装程序由 `installer\PureSurvive.iss` 定义，使用 Inno Setup 6.7.x 编译。
 
@@ -17,65 +17,85 @@ cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo
 
 输出：
 
-- `artifacts\installer\PureSurvive-Setup-x64.exe`
+- `artifacts\installer\PureSurvive-Setup-x64.exe`（最终构建 78,721,564 字节，SHA-256 `12411e629bcb44cc4010a24e4a33657d97cd463ea34dffb544346c96f14e2e83`）
 - `artifacts\installer\PureSurvive-Setup-x64.exe.sha256`
-- `release\PureSurvive-Windows-x64.zip`（绿色包，仍由 `package.ps1` 生成）
+- `release\PureSurvive-Windows-x64.zip` / 仓库根 `PureSurvive-Windows-x64.zip`（绿色包 99,325,534 字节）
 
-`package.ps1` 会把 `PureSurvive.exe`、`WebView2Loader.dll`、`minecraft-launcher-lib-LICENSE.txt`、更新后的 `esov1\guard\...` 与许可放进 `release`。`build-installer.ps1` 从当前版本号传入 `AppVersion`，并把安装器与 SHA-256 放到 `artifacts\installer`。该目录与 Vite 的 `dist` 完全分开：Tauri 会把 `dist` 全部嵌入程序，若把安装器放进 `dist` 会导致安装器被再次嵌入自身。
+`package.ps1` 把 `PureSurvive.exe`、`WebView2Loader.dll`、许可证、脱敏 Guard 基础文件复制到 `release\esov1\guard`，校验并展开 `src-tauri\esov1-runtime\win-x64.zip` 的自包含 .NET 9 运行时，重新生成列出全部发布文件的 `RELEASE-SHA256.txt`，最后打包 ZIP。输出安装器到独立 `artifacts\installer`，不放进 Vite 的 `dist`（否则会被 Tauri 再次嵌入程序）。
 
-## 默认安装位置
+## 默认安装位置与内置环境
 
-- **不默认 C 盘**：安装器在运行时从 `D:` 到 `Z:` 选择第一个本地固定磁盘（Win32 `DRIVE_FIXED`），默认目录为该磁盘根下的 `PureSurvive`，例如 `D:\PureSurvive`。
-- 目录页仍允许用户修改；若机器只有一个固定盘 C，默认值仍是显式的 `D:\PureSurvive`，此时用户必须自行选择可用路径。
-- 使用 `PrivilegesRequired=lowest` 的当前用户安装模式，不要求管理员，不写入 Program Files。
-- 安装器只写入所选安装目录与正常的卸载注册项/可选桌面快捷方式；不创建开始菜单快捷方式。安装引擎自身解压可能使用 Windows 临时目录，但应用持久数据不放在 `%APPDATA%` / `%LOCALAPPDATA%`。
+- **不默认 C 盘**：运行时从 `D:` 到 `Z:` 选第一个本地固定盘（Win32 `DRIVE_FIXED`）根下 `PureSurvive`，当前机器实测 `D:\PureSurvive`。用户可在目录页修改；只有 C 盘的机器默认仍显示不可用的 `D:\PureSurvive`，需要用户自行改到可用路径。
+- **默认管理员安装**：`PrivilegesRequired=admin`，因为内置 WinFsp 驱动必须注册服务；安装/更新会有 UAC 提示。`PrivilegesRequiredOverridesAllowed=commandline` 允许 `/CURRENTUSER` 做不装驱动的当前用户安装/更新。
+- **自包含 .NET 9 Guard**：`src-tauri\esov1-runtime\win-x64.zip`（283 个文件，解压约 163.7 MB）由原 `Eso.Studio` 工程以 `dotnet publish -r win-x64 --self-contained true -p:Platform=x64 -p:DebugType=None -p:DebugSymbols=false` 生成；发布到 `<安装目录>\esov1\guard`，包含 `coreclr.dll`、WPF/WinForms 等，目标机不用另装 .NET 9 Desktop Runtime。zip 校验值在 `win-x64.zip.sha256`。
+- **内置 WinFsp 2.1.25156**：官方未修改 `WinFsp-2.1.25156.msi`（SHA-256 `073a70e00f77423e34bed98b86e600def93393ba5822204fac57a29324db9f7a`）位于 `<安装目录>\esov1\guard\prerequisites`。默认勾选的“运行环境”任务由安装器以 `msiexec /i ... /qn /norestart INSTALLLEVEL=1000 INSTALLDIR="<安装目录>\esov1\winfsp"` 安装到应用目录；WinFsp 仍会注册系统驱动服务，这是内核驱动工作的必要系统状态，不等于纯便携 DLL。
+- **WinFsp 的跳过/卸载边界**：已有 HKLM WinFsp `InstallDir` 时跳过，不覆盖用户原安装。只有安装器新装成功才写 `<安装目录>\esov1\.winfsp-installed-by-setup`；卸载器仅在该标记存在时调用该版本 MSI 的卸载，不碰原先自行安装的 WinFsp。`/CURRENTUSER` 非管理员模式会跳过驱动并提示；MSI 失败会显示退出码并保留 MSI 供手动重试。
+- **WebView2**：应用仍需要 Windows 的 WebView2 Runtime（通常随 Windows 10/11/Edge 提供），安装包含 `WebView2Loader.dll`，但本次没有内置/离线部署 WebView2 Runtime 固定版本。它是唯一未放进安装目录的系统组件依赖。
+- **安装位置**：所选安装目录与正常卸载注册项；可选桌面快捷方式。安装器引擎临时解压可能用系统临时目录，应用持久数据不写 `%APPDATA%` / `%LOCALAPPDATA%`。
 
 ## 便携数据布局（不使用 %AppData%）
 
-`tauri.conf.json` 的 `appDirectoriesOverride="./data"` 把 Tauri/WebView2 的配置、缓存、localStorage 指向程序旁的 `data`。Rust 代码也统一通过 `storage` 模块使用同一目录，不调用 `app_config_dir`、`app_local_data_dir` 或系统下载目录。
+`tauri.conf.json` 的 `appDirectoriesOverride="./data"` 把 Tauri/WebView2 的配置、缓存、localStorage 指向程序旁 `data`。Rust 统一通过 `storage` 模块使用同一目录，不调用 `app_config_dir`、`app_local_data_dir` 或系统下载目录。
 
 ```text
 <安装目录>\
   PureSurvive.exe
   WebView2Loader.dll
-  .installed                         # 安装版标记，启用原地自动更新
-  esov1\guard\...                    # 脱敏 ESOV1 2.0 Guard 运行时与许可证
+  .installed                              # 安装版标记，启用原地自动更新
+  esov1\.winfsp-installed-by-setup         # 仅安装器新装 WinFsp 时存在
+  esov1\winfsp\...                        # 安装器新装 WinFsp 的目标目录
+  esov1\guard\
+    Eso.Studio.exe / *.dll / coreclr.dll  # 自包含 .NET 9 Guard 运行时
+    RELEASE-SHA256.txt                    # 覆盖全部发布文件
+    licenses\                             # MIT/GPL/第三方许可与通知
+    licenses\source\src\Eso.Core\         # GPL 对应源码
+    licenses\source\src\Eso.Protocol\
+    prerequisites\WinFsp-2.1.25156.msi     # 官方 MSI 与 README
   data\
-    config\pure.json                 # 设置（无密钥）
+    config\pure.json                      # 设置（无密钥）
     config\hope.json
-    games\PureSurvive-26.3\          # 默认游戏目录
+    games\PureSurvive-26.3\
     games\Hope-and-Despair\
-    eso\containers\pure.eso          # ESOV1 默认容器位置（需用户提供）
-    eso\mounts\pure\                 # Guard 挂载点
-    eso\runtime\guard-<fingerprint>\ # 版本化 Guard 缓存
-    updates\v<version>\              # 已校验更新包
-    EBWebView\...                    # Tauri/WebView2 数据（由 override 放在这里）
+    eso\containers\pure.eso               # ESOV1 默认容器（需用户提供）
+    eso\mounts\pure\
+    eso\runtime\guard-<fingerprint>\      # 版本化 Guard 缓存（仅复制 exe/dll/json/tsv）
+    updates\v<version>\                   # 已校验更新包
+    EBWebView\...                         # Tauri/WebView2 数据
 ```
 
-`data` 在安装时创建并标记为不随卸载删除。安装版更新不会改写它。若选择已有的旧版 AppData 游戏目录，原用户选择的目录仍保存在设置中，不会被偷换成新路径。
+`data` 创建后标记不随卸载删除；安装版更新不会改写。若选择已有旧版 AppData 游戏目录，原用户选择的目录仍保存在设置中。
+
+## 许可与第三方通知（ESOV1 反修改）
+
+- 原始 ESOV1 不是“没有许可”，而是路径式双许可：MIT 为默认；`src/Eso.Core/**`、`src/Eso.Protocol/**`、`driver/**` 为 **GPL-3.0-only**，详见 `licenses/LICENSING.md` 与全文 `LICENSE`、`LICENSE-GPL-3.0`。
+- 本轮补齐：GPL 覆盖的 `Eso.Core.dll`、`Eso.Protocol.dll` 对应源码与 csproj/`Directory.Build.props` 在 `licenses/source`；`VENDORED-COMPONENTS.md` 逐文件映射许可；第三方全文/通知在 `licenses/third-party`（Microsoft WebView2、Markdig、Konscious Argon2/Blake2、WinFsp.Native、.NET 自包含运行时）；WinFsp 官方 `License.txt` 在 `licenses/WinFsp-LICENSE.txt`；官方 WinFsp MSI 未修改并附 README。
+- 原始工作区中的 ESOV1 Rust 启动器项目 `source\esov1-rs` 现在补有 `LICENSE`（MIT）、`NOTICE.md` 和 README 许可段；Cargo.toml 原有 `license="MIT"` 现在有实际许可文本支撑。该 Rust 服务未打包进本次 PureSurvive 安装器；PureSurvive 的 Rust 接入代码沿用仓库根 Apache-2.0。
+- 自包含 .NET 运行时来自官方 SDK 的 `dotnet publish`，并在二进制中把原构建盘符路径等长脱敏；未改 IL。发布目录不含原始工作区盘符路径、机器用户目录或凭据。
+- 工程整理不构成法律意见。WinFsp FLOSS exception 有“不得与专有软件混合分发”等条件，应用同时使用 Microsoft WebView2 等第三方组件；正式对外发布前发布方应自行确认许可适用性或取得 WinFsp 商业许可。不要移除 GPL 源码、版权与许可声明。
 
 ## 安装、卸载、更新
 
-- 安装器使用固定 AppId `{9C6B32FA-4BC1-4A8B-9DE7-51B6D8FBAE20}` 和稳定的 `esov1\guard` 布局。新安装包覆盖旧程序文件；`data` 不属于安装文件，更新/卸载不移除。
-- 交互安装结束时默认启动 PureSurvive；静默安装默认不启动，更新器会传 `/RELAUNCH=1` 在完成后重新打开。
-- 设置页的“检查启动器更新”继续校验正式版本标签、GitHub 发布资产 URL、SHA-256 和版本比较。
-- 发布同时上传 `PureSurvive-Setup-x64.exe` 与 `PureSurvive-Windows-x64.zip` 时，更新器优先选安装器。它依次尝试 GitHub、gh-proxy.com、ghfast.top，把下载写到 `<安装目录>\data\updates\v<latest>\`，校验 SHA-256，保存并 `sync_all`，再以
-  `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /RELAUNCH=1 /DIR=<安装目录>` 启动新安装器。
-- 启动器使用 `RUN` 运行锁拒绝在游戏/安装进行时启动更新；更新器通知 Tauri 退出，Inno Setup 完成覆盖并在静默完成后重新启动。仅发布 ZIP 时保持原流程，但下载目录也改到 `data\updates`，不再使用系统“下载”目录。
-- 安装前若用户选择了不可写或错误目录，安装器/应用会失败提示；程序必须位于可写的非只读目录。
-- Inno Setup 负责安装事务；已验证的更新包保留在 `data\updates`，如果自动安装失败，可手动运行该文件重试。没有自动降级到旧程序版本的机制，需要时可用旧安装包覆盖安装，`data` 仍保留。
+- 固定 AppId `{9C6B32FA-4BC1-4A8B-9DE7-51B6D8FBAE20}`；覆盖安装保留 `data`，同时替换程序、Guard 自包含运行时、许可、GPL 源码与 WinFsp MSI。`data` 不受更新/卸载影响。
+- 交互安装结束默认启动 PureSurvive（除非取消任务/静默）；静默默认不启动，更新器传 `/RELAUNCH=1` 完成后启动。
+- 更新器继续校验正式版本、GitHub asset URL、SHA-256；优先 `PureSurvive-Setup-x64.exe`，依次尝试 GitHub、gh-proxy.com、ghfast.top，下载到 `<安装目录>\data\updates\v<latest>\`，`sync_all` 后以 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /RELAUNCH=1 /DIR=<安装目录>` 启动安装器并退出。仅 ZIP 时也改存到 `data\updates` 并打开文件夹。
+- 新安装器为 admin 模式，自动更新会弹 UAC；用户取消 UAC 时启动器已退出，需要手动重新启动/手动运行已校验更新包。`RUN` 锁阻止游戏/安装进行中启动更新。
+- Inno Setup 负责安装事务；已校验更新包保留在 `data\updates`，失败可手动重试；没有自动回滚旧版本，可用旧安装包覆盖安装，`data` 仍保留。
 
 ## 本次验证
 
-- Inno Setup 6.7.3 `ISCC.exe` 实际编译成功，最终安装器 28,381,181 字节，SHA-256 `60015b10b1976646488751a55bc379957701ebfa3fe009fc3063a7657fdddee7`。安装器输出在 `artifacts\installer`，与 Vite `dist` 隔离；最终 release 程序 35,408,896 字节（未把安装器再嵌入自身）。
-- 全新静默安装不传 `/DIR`：实际落到默认 `D:\PureSurvive`，`C:\PureSurvive` 不存在；程序哈希与 `release\PureSurvive.exe` 一致，Guard 运行时、`.installed` 标记、`data`、许可证与卸载器均存在。
-- 从安装目录真实启动 `PureSurvive.exe`：进程运行，生成 `D:\PureSurvive\data\EBWebView`；`%LOCALAPPDATA%\cn.puresurvive.launcher` 在运行前后条目数 375 与最大写入时间完全不变，`%APPDATA%\cn.puresurvive.launcher` 不存在。证明本版本的 WebView/应用数据已离开 AppData。
-- 覆盖更新：把已安装 exe 追加垃圾字节模拟旧损坏版本，再运行同一固定 AppId 的安装器（带 `/CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /RELAUNCH=1 /DIR=D:\PureSurvive`）；退出码 0，exe 哈希恢复为发布哈希，日志出现 Run entry 启动 `D:\PureSurvive\PureSurvive.exe` 且观察到新进程。更新后 `data\games\...\level.dat` 与 `data\updates\...\keep.txt` 保留；第二次不带 `/RELAUNCH` 的覆盖更新中，受支持的 `pure.json`（`antitamper:true`）SHA-256 完全不变。说明：应用自己启动时会把含未知字段的旧设置重写成已知字段，这不是安装器改写 data。
-- 卸载：`unins000.exe /VERYSILENT` 退出码 0，exe/Guard/卸载器与卸载注册项移除，`data\config`、存档哨兵与更新哨兵全部保留。
-- Rust 单元测试共 **11 passed / 3 ignored**（忽略项为上游既有 live 测试），覆盖更新资产选择（优先安装器、校验 SHA/URL、缺摘要 fail-closed）、版本/标签、安装标记与便携目录布局；`cargo check --locked` 与 release 构建通过，`node --check` 与前端 `npm run build` 通过。
-- 在临时中文工作区路径直接运行生成的安装器曾出现启动前退出 1；将完全相同的字节复制到纯英文目录后安装/更新/卸载全部通过。因此交付件放在纯英文路径；请从该路径运行或复制到纯英文目录后再安装。安装目标目录和/或数据目录可含中文，未把源安装器放在非 ASCII 路径作为支持场景。
-- 真实 GitHub 上尚需维护者发布带 `PureSurvive-Setup-x64.exe` 的新版本，在线自动更新才会走安装器分支；本分支的安装/覆盖与更新选择逻辑用本地构建包/单元测试验收。
+- Inno Setup 6.7.3 实际编译最终安装器；最终 hash `12411e629bcb44cc4010a24e4a33657d97cd463ea34dffb544346c96f14e2e83`。最终 release `PureSurvive.exe` 35,408,896 字节，SHA-256 `73d7cbedab7c93b32bca7a9394f13fc464cfef68cf06f1d1adc7b55975bb778b`，安装后哈希一致。
+- 最终安装器用 `/CURRENTUSER /VERYSILENT` 从纯英文路径、不传 `/DIR`：exit 0，落到 `D:\PureSurvive`，`C:\PureSurvive` 不存在；`esov1\guard` **319 个文件**，`coreclr.dll`、`PresentationFramework.dll`、GPL 源码、第三方通知、WinFsp MSI、`RELEASE-SHA256.txt` 全部存在；清单逐条重算 **0 mismatch**。
+- 安装后自包含 `Eso.Studio.exe --guard-api <不存在的容器>` 在安装目录直接运行，退出码 **2**（正常缺容器返回）；其同目录带 `coreclr.dll` 与 WindowsDesktop 运行时，目标机不再需要系统安装 .NET 9 Desktop Runtime。当前测试机本身已有系统 .NET 9，因此没有在卸载系统运行时的机器上重复验证。
+- WinFsp 跳过逻辑：当前机已存在 WinFsp，`/CURRENTUSER` 测试安装跳过并 **未** 写自装标记；卸载后既有 WinFsp.Launcher 服务仍 Running，原 `C:\Program Files (x86)\WinFsp` 不变。
+- 完整功能轮（同为最终代码/包内容的紧邻构建）：实际启动 `PureSurvive.exe` 进程存活，WebView 数据在安装目录 `data\EBWebView`；`%LOCALAPPDATA%\cn.puresurvive.launcher` 条目数 375→375、最大写入时间不变；Roaming 目录未创建。
+- 覆盖更新（`/CURRENTUSER` 测试路径）：篡改已装 exe 后安装恢复为 release 哈希；`pure.json` 哈希、存档哨兵、`coreclr.dll`、GPL 源码保留。卸载 exit0，程序/Guard 移除，`data` 保留；预装 WinFsp 未被误删。
+- GPL 对应源码 `licenses\source` 用 `dotnet build src\Eso.Protocol\Eso.Protocol.csproj -c Release -p:Platform=x64` 独立重建成功，0 warnings / 0 errors。
+- Rust `cargo test --locked`：**11 passed / 3 ignored**（上游既有 live）；`cargo build --release --locked --features custom-protocol`、`node --check main.js`、`rustfmt --check` 通过；自包含运行时 6 个 ESO 程序集 CodeView 构建路径脱敏，最终 release guard 路径扫描 0 命中。
+- 在临时中文工作区路径直接运行 Inno 生成的安装器曾启动前退出 1；完全相同字节复制到纯英文目录全部通过。最终交付放在纯英文目录，请从纯英文目录运行。
+- 真实 GitHub 尚未发布带本安装器的新 release，在线自动更新走安装器分支需未来上传；本次仅本地验证，不声称已在线更新。
 
-## 仍需真机验收
+## 仍需真机/正式发布前验收
 
-已真实启动进程并验证 WebView2 数据目录落到安装目录，但未人工验收页面渲染/登录、真实游戏下载/启动、ESOV1 容器写回；需要目标机器上的 WebView2、WinFsp 2.x、.NET 9 Desktop Runtime、真实 `.eso` 与写密钥。安装程序未签名，Windows SmartScreen 可能提示未知发布者；正式分发前应对安装器做代码签名。
+- 本会话是 **非管理员 Medium token**，当前机又已预装 WinFsp，所以没有真实执行“全新机无 WinFsp → 管理员安装器把驱动装到 `<安装目录>\esov1\winfsp` → 卸载自动移除”的完整路径；已编译、核对官方 MSI、默认任务/管理员/标记/卸载逻辑和跳过已有 WinFsp。正式发布前必须在干净 Windows 上验收该管理员路径，并确认该版本 MSI 对 `INSTALLDIR` 的实际落点。
+- 未人工验收 WebView2 页面渲染/登录、真实游戏下载/启动、真实 ESOV1 `.eso` 写回与完整退出；仍需要真实写等级容器与写密钥。
+- 安装器未代码签名，SmartScreen 可能提示未知发布者；正式分发前应代码签名。

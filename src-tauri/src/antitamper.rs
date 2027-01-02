@@ -376,9 +376,9 @@ fn spawn_guard(runtime: &Path, container: &Path, api_key: &str) -> Result<Child>
         }
     }
     command.env("ESO_API_KEY", api_key);
-    command
-        .spawn()
-        .context("无法启动 ESOV1 2.0 Guard 宿主（需要 Windows x64 与 .NET 9 Desktop Runtime）")
+    command.spawn().context(
+        "无法启动 ESOV1 2.0 Guard 宿主（需要 Windows x64 与 WinFsp；.NET 运行时已随安装包内置）",
+    )
 }
 
 #[derive(Deserialize)]

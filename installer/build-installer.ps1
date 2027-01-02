@@ -20,7 +20,10 @@ if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Unexpected app version: $vers
 $required = @(
     (Join-Path $repo 'release\PureSurvive.exe'),
     (Join-Path $repo 'release\WebView2Loader.dll'),
-    (Join-Path $repo 'release\esov1\guard\Eso.Studio.exe')
+    (Join-Path $repo 'release\esov1\guard\Eso.Studio.exe'),
+    (Join-Path $repo 'release\esov1\guard\coreclr.dll'),
+    (Join-Path $repo 'release\esov1\guard\licenses\source\src\Eso.Core\Eso.Core.csproj'),
+    (Join-Path $repo 'release\esov1\guard\prerequisites\WinFsp-2.1.25156.msi')
 )
 foreach ($file in $required) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
