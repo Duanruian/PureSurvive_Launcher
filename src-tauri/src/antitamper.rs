@@ -508,6 +508,24 @@ fn spawn_guard(runtime: &Path, container: &Path, api_key: &str) -> Result<Child>
             command.env(name, value);
         }
     }
+    // The .NET Host creates an RSA key in the Windows user key store for its
+    // SChannel TLS certificate. With a fully cleared environment SChannel
+    // cannot find that store (0x8009030D). Give Guard its own writable profile
+    // under the portable data directory instead of exposing the user's real
+    // APPDATA/LOCALAPPDATA.
+    let profile = storage::data_root()?.join("guard-profile");
+    let roaming = profile.join("AppData").join("Roaming");
+    let local = profile.join("AppData").join("Local");
+    let temp = profile.join("Temp");
+    for directory in [&roaming, &local, &temp] {
+        fs::create_dir_all(directory).context("无法创建 Guard 受控用户配置目录")?;
+    }
+    command
+        .env("USERPROFILE", &profile)
+        .env("APPDATA", &roaming)
+        .env("LOCALAPPDATA", &local)
+        .env("TEMP", &temp)
+        .env("TMP", &temp);
     command.env("ESO_API_KEY", api_key);
     command.spawn().context(
         "无法启动 ESOV1 2.0 Guard 宿主（需要 Windows x64 与 WinFsp；.NET 运行时已随安装包内置）",

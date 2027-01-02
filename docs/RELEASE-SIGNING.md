@@ -114,3 +114,11 @@ node /opt/esov1-signer/admin-cli.cjs sign /root/release-request.json /root/relea
 - 解决 Guard 普通权限启动：自包含 Guard 的 `Eso.Studio.exe` 原来嵌 `requireAdministrator`，Rust `Command::new` 中等权限 CreateProcess 会 ERROR_ELEVATION_REQUIRED(740)。已仅对 Guard 运行时副本用 mt.exe 嵌 `asInvoker` 清单（不修改 ESOV1 GUI 统一版仍 requireAdministrator）；普通权限真机冒烟成功：Guard 就绪、只读 unlock/mount、写拒绝、unmount saved=false 均通过。运行时 zip 更新为 83,953,252 字节 SHA-256 `08571ed60e23b8fbfa121aefdcea13026548a4d93c5f9c947b8f72689e3b0e73`。
 - 新安装器最终本轮 hash `11942456ebb4ad4f4009692412666d1a3fda8d39fd0399ab6684a3cfac3e1605`。
 - 新增 ignored 实时测试 `antitamper::tests::live_v3_readonly_begin`（环境给 URL/token/container/mount/guard dir，不打印令牌/CK）；通过 SSH 回环隧道已真正执行到 `begin_readonly → sync_runtime → 普通权限 guard 启动`，但 Guard 会话启动测试容器内嵌 Host 时在 TLS 服务端凭据握手失败 `Win32Exception 0x8009030D`（SChannel “无法识别提供的安全凭据”），Guard 提前退出1，**实时测试仍 FAILED，不能声称端到端通过**。旧示例容器只用 Guard `--guard-api` 普通权限冒烟成功；差异需下轮定位（可能测试容器 stub/当前 Host 构建/运行时根路径/权限证书环境），并验证真实 Minecraft 启动。
+
+### v3 第五轮：定位并修复 Host TLS 根因（受控 Guard profile）
+
+- 根因：Rust `spawn_guard` 使用 `env_clear()` 只为白名单变量赋值，缺少 `APPDATA/LOCALAPPDATA`；当前 Host `CreateCertificate` 必须把临时 RSA 私钥导入 Windows 用户密钥容器才能被 SChannel 使用，无该环境时 `LoadPkcs12(UserKeySet)`/握手失败 0x8009030D。之前 PowerShell 直接启动继承完整环境所以成功。
+- 对照实验：用 ProcessStartInfo 清空环境，仅保留白名单变量时失败；再将 `USERPROFILE/APPDATA/LOCALAPPDATA/TEMP/TMP` 指向 `D:\ESOV1-tools\v3-env-profile`（受控）后普通权限 Guard 就绪并解锁示例容器 `writable=false` 成功。
+- 修复：`antitamper.rs::spawn_guard` 在安装目录 `data\guard-profile\{AppData\Roaming,AppData\Local,Temp}` 创建并注入受控环境变量；不使用真实用户的 `%APPDATA%/%LOCALAPPDATA%`，Guard 子进程仍 `env_clear`。这是纯便携数据布局的 Guard 内部 profile。
+- Rust **20 passed / 4 ignored**；最终安装器 89,327,547 字节 SHA-256 `43fa344d45672c0736cc413cb9b92ab96ffa18fafcf52e0dd8b98535448289f5`；release 35,934,208 字节 SHA-256 `0d6d006f064b8e35dd2755d4d5e6018b4ab2d2a294ce43cd6ca6decaa9db9deb`。
+- 仍没有用修复后的 Rust 再次跑完整 `live_v3_readonly_begin`（测试 token 已撤销、测试 CK 已删）；下一轮应重发仅测试 release/token 验证真实 `begin_readonly → Minecraft` 或继续 UI/HTTPS。目标继续 active。
