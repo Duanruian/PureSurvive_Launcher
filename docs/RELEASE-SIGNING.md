@@ -122,3 +122,10 @@ node /opt/esov1-signer/admin-cli.cjs sign /root/release-request.json /root/relea
 - 修复：`antitamper.rs::spawn_guard` 在安装目录 `data\guard-profile\{AppData\Roaming,AppData\Local,Temp}` 创建并注入受控环境变量；不使用真实用户的 `%APPDATA%/%LOCALAPPDATA%`，Guard 子进程仍 `env_clear`。这是纯便携数据布局的 Guard 内部 profile。
 - Rust **20 passed / 4 ignored**；最终安装器 89,327,547 字节 SHA-256 `43fa344d45672c0736cc413cb9b92ab96ffa18fafcf52e0dd8b98535448289f5`；release 35,934,208 字节 SHA-256 `0d6d006f064b8e35dd2755d4d5e6018b4ab2d2a294ce43cd6ca6decaa9db9deb`。
 - 仍没有用修复后的 Rust 再次跑完整 `live_v3_readonly_begin`（测试 token 已撤销、测试 CK 已删）；下一轮应重发仅测试 release/token 验证真实 `begin_readonly → Minecraft` 或继续 UI/HTTPS。目标继续 active。
+
+### v3 第六轮：修复环境后重试，剩余问题是测试容器 Host stub
+
+- 重新生成随机测试密钥/最小 `.eso`，发布仅测试 release sequence=3 version=v3-e2e-retest，并签发临时令牌；经 SSH 回环隧道再次运行修复后的真实 `live_v3_readonly_begin`。
+- 结果仍 FAILED：Guard 仍在打开测试容器时因内嵌 Host SChannel 服务端凭据失败 `0x8009030D` 提前退出。旧示例 `.eso` 在相同受控 profile 环境下普通权限 Guard 解锁成功；因此第五轮环境修复是必要但不充分，**根因归结为测试容器所用新 `Eso.Host.exe` stub（11,928,348 B SHA-256 73797fbc…）与该容器/Host 的兼容性**，不是签名、CK、只读 ACL 或 Rust 领取失败。
+- 下一轮应优先用旧版已验证可用的 Host stub（候选 `build\Unified\Eso.Host.exe` 12,006,561 B SHA-256 `2311f12310bbafdfaa821131f3776406889c40c30a2199002b8f439dc9a8fe2d`，或重新以不trim/正确发布参数构建的当前 Host）重建容器后重试；必要时对比 Host 的证书创建/trim 差异。不能把第五轮环境修复当作端到端通过。
+- 第六轮测试 token 已撤销 `revoked=true`，本地测试 CK/令牌/容器材料已删除，隧道关闭。生产 signer 最新为测试 release sequence=3，无有效测试令牌；正式发布前管理测试记录。
