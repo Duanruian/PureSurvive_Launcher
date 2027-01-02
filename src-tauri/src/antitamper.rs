@@ -1,0 +1,711 @@
+//! Optional ESOV1 2.0 anti-tamper guard bridge for PureSurvive.
+//!
+//! The write key is read only from `ESOV1_WRITE_KEY`; it is never serialized,
+//! logged, or passed to Minecraft.  The Guard host receives a fresh random
+//! per-launch API key in a cleared/minimal environment.
+
+use anyhow::{bail, Context, Result};
+use base64::Engine;
+use hmac::{Hmac, Mac};
+use reqwest::blocking::Client;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::env;
+use std::fs;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager};
+
+type HmacSha256 = Hmac<Sha256>;
+
+const GUARD_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+const READY_TIMEOUT: Duration = Duration::from_secs(30);
+const HOST_STOP_TIMEOUT: Duration = Duration::from_secs(12);
+
+const GUARD_ENV_ALLOWLIST: &[&str] = &[
+    "SystemRoot",
+    "windir",
+    "SystemDrive",
+    "ComSpec",
+    "PATH",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "ProgramData",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "CommonProgramFiles",
+    "CommonProgramFiles(x86)",
+    "ALLUSERSPROFILE",
+    "PUBLIC",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+    "OS",
+    "COMPUTERNAME",
+    "USERNAME",
+    "USERDOMAIN",
+    "SESSIONNAME",
+    "DOTNET_ROOT",
+    "DOTNET_ROOT_X64",
+];
+
+/// An unlocked, mounted Guard session. Dropping it without a successful
+/// `finish` discards the overlay and shuts the host down best-effort.
+pub struct Protection {
+    guard: GuardClient,
+    child: Option<Child>,
+    mount_path: PathBuf,
+    mounted: bool,
+    client_approved: bool,
+    finished: bool,
+}
+
+impl Protection {
+    pub fn game_dir(&self) -> &Path {
+        &self.mount_path
+    }
+
+    pub fn approve_client(&mut self, pid: u32) -> Result<()> {
+        self.guard
+            .allow_client(pid)
+            .context("ESOV1 2.0 反修改拒绝登记游戏进程")?;
+        self.client_approved = true;
+        Ok(())
+    }
+
+    /// Commit the overlay only for a successfully exited, previously approved
+    /// client. Any other exit path discards changes. Cleanup is always attempted
+    /// even if unmount fails.
+    pub fn finish(&mut self, want_save: bool) -> Result<()> {
+        if self.finished {
+            return Ok(());
+        }
+        let mut first_error: Option<anyhow::Error> = None;
+        if self.mounted {
+            let save = want_save && self.client_approved;
+            if let Err(error) = self.guard.unmount(save) {
+                first_error = Some(error);
+            }
+            self.mounted = false;
+        }
+        if let Err(error) = self.stop_host() {
+            if first_error.is_none() {
+                first_error = Some(error);
+            }
+        }
+        self.finished = true;
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    fn stop_host(&mut self) -> Result<()> {
+        let Some(mut child) = self.child.take() else {
+            return Ok(());
+        };
+        // Shutdown may close the socket before replying; it is best-effort.
+        let _ = self.guard.shutdown();
+        let deadline = Instant::now() + HOST_STOP_TIMEOUT;
+        loop {
+            if let Some(status) = child.try_wait().context("无法查询 ESOV1 Guard 宿主状态")?
+            {
+                if status.success() {
+                    return Ok(());
+                }
+                bail!("ESOV1 Guard 宿主的退出状态异常（{status}）");
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!("ESOV1 Guard 宿主未在限定时间内退出，已强制终止");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+impl Drop for Protection {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.finish(false);
+        }
+    }
+}
+
+/// Start the bundled Guard host, unlock the container with `ESOV1_WRITE_KEY`,
+/// and mount a write overlay. The returned session owns the mount until
+/// `finish` (or Drop) unmounts it.
+pub fn begin(app: &AppHandle, hope: bool) -> Result<Protection> {
+    ensure_launch_supported(hope)?;
+    let source = resolve_guard_source()?;
+    let runtime = runtime_cache(app)?.join(runtime_id(&source)?);
+    sync_runtime(&source, &runtime)?;
+    let container = container_path(app)?;
+    if !container.is_file() {
+        bail!(
+            "找不到 ESOV1 2.0 容器：{}。请先把 PureSurvive 游戏目录打包为 .eso 容器并放到该位置，或设置 ESOV1_CONTAINER_PATH。",
+            container.display()
+        );
+    }
+    let mount_path = mount_path(app)?;
+    if let Some(parent) = mount_path.parent() {
+        fs::create_dir_all(parent).context("无法创建 ESOV1 挂载点的父目录")?;
+    }
+    let write_key = env::var("ESOV1_WRITE_KEY")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .context("已启用 ESOV1 2.0 反修改，但未设置 ESOV1_WRITE_KEY 环境变量")?;
+
+    let api_key = random_api_key();
+    let mut child = spawn_guard(&runtime, &container, &api_key)?;
+    let setup = (|| -> Result<Protection> {
+        let ready = wait_ready(&runtime, &mut child, &api_key, &container)?;
+        let mut guard = GuardClient::new(ready.port, &api_key)?;
+        guard.unlock(&write_key).context("ESOV1 2.0 容器解锁失败")?;
+        let mounted = guard
+            .mount(&mount_path)
+            .context("ESOV1 2.0 反修改挂载失败")?;
+        Ok(Protection {
+            guard,
+            child: None,
+            mount_path: PathBuf::from(mounted),
+            mounted: true,
+            client_approved: false,
+            finished: false,
+        })
+    })();
+    match setup {
+        Ok(mut protection) => {
+            protection.child = Some(child);
+            Ok(protection)
+        }
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(error)
+        }
+    }
+}
+
+pub fn ensure_launch_supported(hope: bool) -> Result<()> {
+    if hope {
+        bail!(
+            "ESOV1 2.0 反修改当前仅支持 PureSurvive（Fabric）直接启动；Hope and Despair 由 Python 助手间接启动，尚未接入。
+            请在 Hope and Despair 设置中关闭反修改，或切换到 PureSurvive。"
+        );
+    }
+    Ok(())
+}
+
+/// The container path can be overridden with `ESOV1_CONTAINER_PATH`.
+pub fn container_path(app: &AppHandle) -> Result<PathBuf> {
+    if let Some(value) = env::var_os("ESOV1_CONTAINER_PATH").filter(|value| !value.is_empty()) {
+        let path = PathBuf::from(value);
+        if !path.is_absolute() {
+            bail!("ESOV1_CONTAINER_PATH 必须是绝对路径");
+        }
+        return Ok(path);
+    }
+    Ok(app
+        .path()
+        .app_local_data_dir()
+        .context("无法定位启动器数据目录")?
+        .join("ESOV1")
+        .join("containers")
+        .join("pure.eso"))
+}
+
+fn mount_path(app: &AppHandle) -> Result<PathBuf> {
+    let path =
+        if let Some(value) = env::var_os("ESOV1_MOUNT_PATH").filter(|value| !value.is_empty()) {
+            PathBuf::from(value)
+        } else {
+            app.path()
+                .app_local_data_dir()
+                .context("无法定位启动器数据目录")?
+                .join("ESOV1")
+                .join("mounts")
+                .join("pure")
+        };
+    if !path.is_absolute() {
+        bail!("ESOV1_MOUNT_PATH 必须是绝对路径");
+    }
+    Ok(path)
+}
+
+fn runtime_cache(app: &AppHandle) -> Result<PathBuf> {
+    Ok(app
+        .path()
+        .app_local_data_dir()
+        .context("无法定位启动器数据目录")?
+        .join("ESOV1")
+        .join("runtime"))
+}
+
+/// Locate the vendored Guard runtime without embedding a developer path.
+fn resolve_guard_source() -> Result<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(value) = env::var_os("ESOV1_GUARD_DIR").filter(|value| !value.is_empty()) {
+        candidates.push(PathBuf::from(value));
+    }
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("esov1").join("guard"));
+            candidates.push(dir.join("resources").join("esov1").join("guard"));
+            // cargo run/test: <repo>/src-tauri/target/{debug,release}/puresurvive.exe
+            if let Some(src_tauri) = dir.parent().and_then(Path::parent) {
+                candidates.push(src_tauri.join("esov1-guard"));
+            }
+        }
+    }
+    for candidate in &candidates {
+        if candidate.join("Eso.Studio.exe").is_file() {
+            return Ok(candidate.clone());
+        }
+    }
+    let _ = candidates;
+    bail!(
+        "找不到 ESOV1 2.0 Guard 运行时（Eso.Studio.exe）。请使用包含 esov1/guard 的发行包，或设置 ESOV1_GUARD_DIR 指向运行时目录。"
+    )
+}
+
+fn is_runtime_file(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|value| value.to_str())
+            .map(|value| value.to_ascii_lowercase())
+            .as_deref(),
+        Some("exe" | "dll" | "json" | "tsv")
+    )
+}
+
+fn collect_runtime_files(root: &Path, dir: &Path, out: &mut Vec<(PathBuf, PathBuf)>) -> Result<()> {
+    for entry in fs::read_dir(dir)
+        .with_context(|| format!("无法读取 ESOV1 运行时目录：{}", dir.display()))?
+    {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            // Never copy runtime state/logs from a user-supplied Guard directory.
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if matches!(name.as_ref(), "data" | "logs") {
+                continue;
+            }
+            collect_runtime_files(root, &path, out)?;
+        } else if path.is_file() && is_runtime_file(&path) {
+            out.push((path.strip_prefix(root)?.to_path_buf(), path));
+        }
+    }
+    Ok(())
+}
+
+fn runtime_fingerprint(files: &[(PathBuf, PathBuf)]) -> Result<String> {
+    let mut digest = Sha256::new();
+    for (relative, source) in files {
+        digest.update(relative.to_string_lossy().as_bytes());
+        digest.update([0]);
+        digest.update(fs::read(source)?);
+        digest.update([0]);
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+fn runtime_id(source: &Path) -> Result<String> {
+    let mut files = Vec::new();
+    collect_runtime_files(source, source, &mut files)?;
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let fingerprint = runtime_fingerprint(&files)?;
+    Ok(format!("guard-{}", &fingerprint[..16]))
+}
+
+/// Copy only the Guard's runtime files into a writable per-user cache. The
+/// content fingerprint makes upgrades replace the cached host atomically per
+/// launch and excludes any logs/data/session files from a user-supplied source.
+pub fn sync_runtime(source: &Path, cache: &Path) -> Result<()> {
+    if !source.join("Eso.Studio.exe").is_file() {
+        bail!("ESOV1 Guard 运行时缺少 Eso.Studio.exe");
+    }
+    let mut files = Vec::new();
+    collect_runtime_files(source, source, &mut files)?;
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let fingerprint = runtime_fingerprint(&files)?;
+    let marker = cache.join(".esov1-runtime.sha256");
+    if fs::read_to_string(&marker).ok().as_deref() == Some(fingerprint.as_str())
+        && cache.join("Eso.Studio.exe").is_file()
+    {
+        return Ok(());
+    }
+    if cache.exists() {
+        fs::remove_dir_all(cache).context("无法清理旧的 ESOV1 运行时缓存")?;
+    }
+    fs::create_dir_all(cache).context("无法创建 ESOV1 运行时缓存")?;
+    for (relative, source_path) in &files {
+        let destination = cache.join(relative);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(source_path, destination)
+            .with_context(|| format!("无法复制 ESOV1 运行文件：{}", relative.display()))?;
+    }
+    fs::write(marker, fingerprint)?;
+    Ok(())
+}
+
+fn random_api_key() -> String {
+    let mut bytes = [0u8; 32];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut bytes);
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// Game/helper child processes must never inherit ESOV1 configuration or the
+/// write secret. This complements the existing Java option scrubbing.
+pub fn strip_private_env(command: &mut Command) {
+    for (name, _) in env::vars_os() {
+        let text = name.to_string_lossy();
+        let upper = text.to_ascii_uppercase();
+        if upper.starts_with("ESOV1_") || upper == "ESO_API_KEY" || upper == "ESO_WRITE_KEY" {
+            command.env_remove(name);
+        }
+    }
+}
+
+fn spawn_guard(runtime: &Path, container: &Path, api_key: &str) -> Result<Child> {
+    let mut command = Command::new(runtime.join("Eso.Studio.exe"));
+    command
+        .current_dir(runtime)
+        .arg("--guard-api")
+        .arg(container)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .env_clear()
+        .creation_flags(0x08000000); // CREATE_NO_WINDOW
+    for name in GUARD_ENV_ALLOWLIST {
+        if let Some(value) = env::var_os(name).filter(|value| !value.is_empty()) {
+            command.env(name, value);
+        }
+    }
+    command.env("ESO_API_KEY", api_key);
+    command
+        .spawn()
+        .context("无法启动 ESOV1 2.0 Guard 宿主（需要 Windows x64 与 .NET 9 Desktop Runtime）")
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadyInfo {
+    port: u16,
+    pid: u32,
+    container: String,
+    proof: String,
+}
+
+fn wait_ready(
+    runtime: &Path,
+    child: &mut Child,
+    api_key: &str,
+    container: &Path,
+) -> Result<ReadyInfo> {
+    let ready_file = runtime.join("data").join("guard-api.json");
+    let deadline = Instant::now() + READY_TIMEOUT;
+    let expected_pid = child.id();
+    let mut last_reason = "尚未写出就绪文件".to_string();
+    loop {
+        if let Some(status) = child.try_wait().context("无法查询 Guard 宿主状态")? {
+            bail!("ESOV1 2.0 Guard 宿主提前退出（{status}）：{last_reason}");
+        }
+        if ready_file.is_file() {
+            match fs::read_to_string(&ready_file)
+                .ok()
+                .and_then(|text| serde_json::from_str::<ReadyInfo>(&text).ok())
+            {
+                Some(info) => match verify_ready(&info, api_key, expected_pid, container) {
+                    Ok(()) => return Ok(info),
+                    Err(reason) => last_reason = reason,
+                },
+                None => last_reason = "就绪文件正在写入或内容无效".to_string(),
+            }
+        }
+        if Instant::now() >= deadline {
+            bail!("等待 ESOV1 2.0 Guard 宿主就绪超时：{last_reason}");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn compute_proof(api_key: &str, port: u16, pid: u32) -> String {
+    let mut mac =
+        HmacSha256::new_from_slice(api_key.as_bytes()).expect("HMAC accepts keys of any size");
+    mac.update(format!("eso-guard-api|{port}|{pid}").as_bytes());
+    format!("{:x}", mac.finalize().into_bytes())
+}
+
+fn verify_ready(
+    info: &ReadyInfo,
+    api_key: &str,
+    pid: u32,
+    container: &Path,
+) -> std::result::Result<(), String> {
+    if info.pid != pid {
+        return Err("就绪文件 PID 与本次宿主不匹配".into());
+    }
+    if info.port == 0 {
+        return Err("就绪文件端口无效".into());
+    }
+    let expected = fs::canonicalize(container).map_err(|_| "无法解析容器路径".to_string())?;
+    let actual =
+        fs::canonicalize(&info.container).map_err(|_| "就绪文件容器路径无效".to_string())?;
+    if expected.to_string_lossy().to_ascii_lowercase()
+        != actual.to_string_lossy().to_ascii_lowercase()
+    {
+        return Err("就绪文件容器路径与本次容器不匹配".into());
+    }
+    let expected_proof = compute_proof(api_key, info.port, info.pid);
+    if info.proof.trim().to_ascii_lowercase() != expected_proof {
+        return Err("就绪文件 HMAC 证明校验失败".into());
+    }
+    Ok(())
+}
+
+struct GuardClient {
+    http: Client,
+    base_url: String,
+    api_key: String,
+    session: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UnlockResult {
+    token: String,
+    writable: bool,
+}
+
+impl GuardClient {
+    fn new(port: u16, api_key: &str) -> Result<Self> {
+        let http = Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(5))
+            .build()
+            .context("无法创建 ESOV1 Guard HTTP 客户端")?;
+        Ok(Self {
+            http,
+            base_url: format!("http://127.0.0.1:{port}"),
+            api_key: api_key.to_string(),
+            session: None,
+        })
+    }
+
+    fn request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&Value>,
+        include_session: bool,
+        timeout: Option<Duration>,
+    ) -> Result<String> {
+        let mut request = self
+            .http
+            .request(method, format!("{}/{path}", self.base_url))
+            .header("X-ESO-Api-Key", &self.api_key);
+        if include_session {
+            if let Some(session) = &self.session {
+                request = request.header("X-ESO-Session", session);
+            }
+        }
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
+        }
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = request.send().context("无法连接 ESOV1 Guard")?;
+        let status = response.status();
+        let text = response.text().unwrap_or_default();
+        if !status.is_success() {
+            let summary: String = text.trim().chars().take(500).collect();
+            bail!("ESOV1 Guard 请求 {path} 失败（{status}）：{summary}");
+        }
+        Ok(text)
+    }
+
+    fn unlock(&mut self, write_key: &str) -> Result<()> {
+        let text = self.request(
+            reqwest::Method::POST,
+            "v1/session/unlock",
+            Some(&json!({ "key": write_key })),
+            false,
+            Some(GUARD_REQUEST_TIMEOUT),
+        )?;
+        let result: UnlockResult =
+            serde_json::from_str(&text).context("ESOV1 Guard 解锁响应无效")?;
+        if result.token.is_empty() {
+            bail!("ESOV1 Guard 解锁响应缺少会话令牌");
+        }
+        if !result.writable {
+            bail!("ESOV1 容器密钥不是写入等级，无法启用反修改挂载");
+        }
+        self.session = Some(result.token);
+        Ok(())
+    }
+
+    fn mount(&self, mount_path: &Path) -> Result<String> {
+        let text = self.request(
+            reqwest::Method::POST,
+            "v1/mount",
+            Some(&json!({
+                "mountPath": mount_path.to_string_lossy(),
+                "clientPids": [],
+                "allowAnyClientImage": false
+            })),
+            true,
+            Some(GUARD_REQUEST_TIMEOUT),
+        )?;
+        let value: Value = serde_json::from_str(&text).context("ESOV1 Guard 挂载响应无效")?;
+        let mounted = value["mountPath"]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .context("ESOV1 Guard 挂载响应缺少 mountPath")?;
+        Ok(mounted.to_string())
+    }
+
+    fn allow_client(&self, pid: u32) -> Result<()> {
+        self.request(
+            reqwest::Method::POST,
+            "v1/guard/allow-client",
+            Some(&json!({ "pid": pid })),
+            true,
+            Some(GUARD_REQUEST_TIMEOUT),
+        )?;
+        Ok(())
+    }
+
+    fn unmount(&self, save: bool) -> Result<()> {
+        // Deliberately no overall timeout: large write-backs are owned by the
+        // Guard host and must not be interrupted by a launcher-side timer.
+        self.request(
+            reqwest::Method::POST,
+            "v1/unmount",
+            Some(&json!({ "save": save })),
+            true,
+            None,
+        )?;
+        Ok(())
+    }
+
+    fn shutdown(&self) -> Result<()> {
+        let _ = self.request(
+            reqwest::Method::POST,
+            "v1/shutdown",
+            Some(&json!({})),
+            true,
+            Some(Duration::from_secs(15)),
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ready_for(api_key: &str, port: u16, pid: u32, container: &Path) -> ReadyInfo {
+        ReadyInfo {
+            port,
+            pid,
+            container: container.to_string_lossy().into_owned(),
+            proof: compute_proof(api_key, port, pid),
+        }
+    }
+
+    #[test]
+    fn guard_ready_proof_is_bound_to_key_pid_port_and_container() {
+        let temp = tempfile::tempdir().unwrap();
+        let container = temp.path().join("pack.eso");
+        fs::write(&container, b"fixture").unwrap();
+        let ready = ready_for("fresh-api-key", 45800, 1234, &container);
+        assert!(verify_ready(&ready, "fresh-api-key", 1234, &container).is_ok());
+        assert!(verify_ready(&ready, "another-key", 1234, &container).is_err());
+        assert!(verify_ready(&ready, "fresh-api-key", 9999, &container).is_err());
+        assert!(compute_proof("fresh-api-key", 45801, 1234) != ready.proof);
+    }
+
+    #[test]
+    fn runtime_cache_strips_state_and_debug_files_and_tracks_content() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let cache = temp.path().join("cache");
+        fs::create_dir_all(source.join("logs")).unwrap();
+        fs::create_dir_all(source.join("data")).unwrap();
+        fs::create_dir_all(source.join("runtimes/win-x64/native")).unwrap();
+        fs::write(source.join("Eso.Studio.exe"), b"host-one").unwrap();
+        fs::write(source.join("Eso.Core.dll"), b"core").unwrap();
+        fs::write(source.join("Eso.Studio.runtimeconfig.json"), b"{}").unwrap();
+        fs::write(
+            source.join("runtimes/win-x64/native/WebView2Loader.dll"),
+            b"loader",
+        )
+        .unwrap();
+        fs::write(source.join("logs/guard-api.log"), b"must-not-copy").unwrap();
+        fs::write(source.join("data/guard-api.json"), b"stale-ready").unwrap();
+        fs::write(source.join("Eso.Studio.pdb"), b"debug").unwrap();
+        sync_runtime(&source, &cache).unwrap();
+        assert_eq!(fs::read(cache.join("Eso.Studio.exe")).unwrap(), b"host-one");
+        assert!(!cache.join("logs").exists());
+        assert!(!cache.join("data/guard-api.json").exists());
+        assert!(!cache.join("Eso.Studio.pdb").exists());
+        let marker = fs::read_to_string(cache.join(".esov1-runtime.sha256")).unwrap();
+        sync_runtime(&source, &cache).unwrap();
+        assert_eq!(
+            fs::read_to_string(cache.join(".esov1-runtime.sha256")).unwrap(),
+            marker
+        );
+        fs::write(source.join("Eso.Studio.exe"), b"host-two").unwrap();
+        sync_runtime(&source, &cache).unwrap();
+        assert_eq!(fs::read(cache.join("Eso.Studio.exe")).unwrap(), b"host-two");
+        assert_ne!(
+            fs::read_to_string(cache.join(".esov1-runtime.sha256")).unwrap(),
+            marker
+        );
+    }
+
+    #[test]
+    fn hope_pack_is_explicitly_rejected_by_protected_launcher() {
+        assert!(ensure_launch_supported(false).is_ok());
+        let error = ensure_launch_supported(true).unwrap_err().to_string();
+        assert!(error.contains("Hope and Despair"));
+        assert!(error.contains("仅支持 PureSurvive"));
+    }
+
+    #[test]
+    fn game_child_cannot_inherit_esov1_secrets() {
+        let marker = format!("esov1-secret-{}", std::process::id());
+        let api_marker = format!("guard-api-{}", std::process::id());
+        let old_api = env::var_os("ESO_API_KEY");
+        env::set_var("ESOV1_RUST_TEST_SECRET", &marker);
+        env::set_var("ESO_API_KEY", &api_marker);
+        let mut command = Command::new("cmd.exe");
+        command
+            .args(["/d", "/c", "set"])
+            .env("PS_SAFE_MARKER", "visible");
+        strip_private_env(&mut command);
+        let output = command.output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("PS_SAFE_MARKER=visible"));
+        assert!(!stdout.contains(&marker));
+        assert!(!stdout.contains(&api_marker));
+        env::remove_var("ESOV1_RUST_TEST_SECRET");
+        match old_api {
+            Some(value) => env::set_var("ESO_API_KEY", value),
+            None => env::remove_var("ESO_API_KEY"),
+        }
+    }
+}

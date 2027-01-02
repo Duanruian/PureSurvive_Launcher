@@ -2,6 +2,7 @@
 mod peer;
 mod settings;
 mod updater;
+mod antitamper;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use rayon::prelude::*;
 use reqwest::blocking::Client;
@@ -56,13 +57,20 @@ fn logout() {
 }
 #[tauri::command]
 fn folder(app: AppHandle, hope: bool) -> Result<(), String> {
-    settings::load(&app, hope)
-        .and_then(|s| s.root(&app, hope))
-        .and_then(|p| {
-            Command::new("explorer.exe").arg(p).spawn()?;
-            Ok(())
-        })
-        .map_err(|e| e.to_string())
+    (|| -> Result<()> {
+        let prefs = settings::load(&app, hope)?;
+        let path = if !hope && prefs.antitamper {
+            let container = antitamper::container_path(&app)?;
+            let parent = container.parent().context("ESOV1 容器路径无效")?;
+            fs::create_dir_all(parent)?;
+            parent.to_path_buf()
+        } else {
+            prefs.root(&app, hope)?
+        };
+        Command::new("explorer.exe").arg(path).spawn()?;
+        Ok(())
+    })()
+    .map_err(|e| e.to_string())
 }
 #[derive(Deserialize)]
 struct FileSpec {
@@ -246,6 +254,7 @@ async fn launch(
         ensure!((1..=512).contains(&threads),"下载线程数应为 1–512");
         let account = ACCOUNT.lock().unwrap().clone().context("请先登录")?;
         let prefs=settings::load(&app,hope)?;
+        if prefs.antitamper { antitamper::ensure_launch_supported(hope)?; }
         if let Some(java)=&prefs.java {settings::validate_java(java,hope)?;}
         let mut files: Vec<FileSpec> = serde_json::from_str(FILES)?;
         if prefs.java.is_some(){files.retain(|f|f.path!="java.zip");}
@@ -259,9 +268,12 @@ async fn launch(
             let tmp=tempfile::tempdir()?;
             let exe=tmp.path().join("hope.exe");
             fs::write(&exe,include_bytes!("../helper/hope.exe"))?;
-            let mut child=Command::new(exe).current_dir(dir).creation_flags(0x08000000)
+            let mut command=Command::new(exe);
+            command.current_dir(dir).creation_flags(0x08000000)
                 .env_remove("JAVA_TOOL_OPTIONS").env_remove("_JAVA_OPTIONS").env_remove("JDK_JAVA_OPTIONS")
-                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+            antitamper::strip_private_env(&mut command);
+            let mut child=command.spawn()?;
             writeln!(child.stdin.take().unwrap(),"{}",json!({"username":account.name,"uuid":account.id,"token":account.token,"ram":ram,"threads":threads,"auth":AUTH,"java":prefs.java}))?;
             let mut error=String::from("整合包启动失败，请查看 hope.log");
             for line in BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok){
@@ -270,6 +282,12 @@ async fn launch(
             ensure!(child.wait()?.success(),"{error}");
             return Ok(());
         }
+        let mut protection = if prefs.antitamper {
+            Some(antitamper::begin(&app, hope)?)
+        } else {
+            None
+        };
+        let dir = protection.as_ref().map(|p| p.game_dir().to_path_buf()).unwrap_or(dir);
         install(&dir, &files, &mods, threads, progress)?;
         progress("启动前校验".into());
         let runtime = tempfile::tempdir_in(&dir)?;
@@ -304,6 +322,7 @@ async fn launch(
         ] {
             cmd.env_remove(k);
         }
+        antitamper::strip_private_env(&mut cmd);
         cmd.arg(format!("-Xmx{ram}G"))
             .arg(format!("-javaagent:agent.jar={AUTH}"))
             .args([
@@ -339,8 +358,25 @@ async fn launch(
             ]);
         if !menu {cmd.args(["--quickPlayMultiplayer",SERVER]);}
         let mut game = cmd.spawn().context("Java 启动失败")?;
+        if let Some(protection) = protection.as_mut() {
+            if let Err(error) = protection.approve_client(game.id()) {
+                let _ = game.kill();
+                let _ = game.wait();
+                return Err(error);
+            }
+        }
         progress("游戏运行中".into());
-        let status = game.wait()?;
+        let status = match game.wait() {
+            Ok(status) => status,
+            Err(error) => {
+                let _ = game.kill();
+                let _ = game.wait();
+                return Err(error.into());
+            }
+        };
+        if let Some(protection) = protection.as_mut() {
+            protection.finish(status.success())?;
+        }
         if !status.success() {
             bail!("游戏异常退出（{status}），请在设置中打开游戏目录，查看 logs/latest.log。")
         };

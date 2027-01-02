@@ -48,3 +48,9 @@ Java 21+ 服务源码和 systemd 单元位于 `backend/`。服务器工作目录
 更新前审阅 `mc.json`、`fabric.json`、`lock.cjs`。`node lock.cjs` 会重新选择 26.3 模组版本，请人工检查依赖、来源、哈希、兼容性和授权后再编译。运行 `cargo test --release --features custom-protocol --manifest-path src-tauri/Cargo.toml -- --include-ignored` 测试白名单与联网下载（含 Iris、Sodium 和资源抽样）。
 
 启动前阻止额外模组、资源包、光影包及已修改的受管模组。取消勾选会在下次启动移除对应的校验通过的文件。Iris 附带 Complementary Reimagined，需在游戏中选择。客户端无法强制所有玩家使用本启动器，也不检测游戏内行为。Xaero 小地图为标准版，请在服务器侧按服规配置雷达、洞穴地图等限制和反作弊。
+
+## ESOV1 2.0 反修改（可选，默认关闭）
+
+PureSurvive 26.3 的「启动器设置」新增「ESOV1 2.0 反修改」开关。启用后，既有安装/校验/启动流程改在 ESOV1 Guard 挂载目录执行：启动前解锁并挂载 `.eso` 容器，游戏进程登记白名单，正常退出才写回；失败、异常退出或未登记时丢弃覆盖层。`ESOV1_WRITE_KEY` 只从进程环境读取，不进入前端/配置/日志，也不传给游戏子进程。Guard 运行时随发布包中的 `esov1/guard` 分发。
+
+需要 Windows x64、WinFsp 2.x、.NET 9 Desktop Runtime 与真实 ESOV1 2.0 写等级容器。当前仅支持 PureSurvive（Fabric）直接启动；Hope and Despair 由 Python 助手间接启动，不在本分支保护范围。完整配置、安全边界、验证结果与真机验收项见 [ESOV1 2.0 接入说明](docs/ESOV1-2-antitamper.md)。

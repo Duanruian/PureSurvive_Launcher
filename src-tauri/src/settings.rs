@@ -5,6 +5,8 @@ use serde::Serialize;
 pub struct Preferences {
     pub java: Option<PathBuf>,
     directory: Option<PathBuf>,
+    #[serde(default)]
+    pub antitamper: bool,
 }
 fn file(app: &AppHandle, hope: bool) -> Result<PathBuf> {
     Ok(app
@@ -69,7 +71,12 @@ pub fn validate_java(path: &Path, hope: bool) -> Result<()> {
     Ok(())
 }
 #[tauri::command]
-pub async fn preferences(app: AppHandle, hope: bool, action: String) -> Result<Value, String> {
+pub async fn preferences(
+    app: AppHandle,
+    hope: bool,
+    action: String,
+    antitamper: Option<bool>,
+) -> Result<Value, String> {
     worker(move || {
         let mut p = load(&app, hope)?;
         if action != "read" {
@@ -117,6 +124,13 @@ pub async fn preferences(app: AppHandle, hope: bool, action: String) -> Result<V
                 }
                 "resetJava" => p.java = None,
                 "resetDirectory" => p.directory = None,
+                "antitamper" => {
+                    let enabled = antitamper.context("缺少反修改开关状态")?;
+                    if enabled {
+                        antitamper::ensure_launch_supported(hope)?;
+                    }
+                    p.antitamper = enabled;
+                }
                 _ => bail!("未知设置"),
             }
             let target = file(&app, hope)?;
@@ -126,7 +140,18 @@ pub async fn preferences(app: AppHandle, hope: bool, action: String) -> Result<V
             serde_json::to_writer(&mut tmp, &p)?;
             tmp.persist(target)?;
         }
-        Ok(json!({"java":p.java,"directory":p.path(&app,hope)?,"custom":p.directory.is_some()}))
+        let container = if p.antitamper && !hope {
+            antitamper::container_path(&app).ok()
+        } else {
+            None
+        };
+        Ok(json!({
+            "java": p.java,
+            "directory": p.path(&app, hope)?,
+            "custom": p.directory.is_some(),
+            "antitamper": p.antitamper,
+            "antitamperContainer": container
+        }))
     })
     .await
 }
@@ -159,5 +184,15 @@ mod tests {
             assert!(validate_java(&java, hope).is_ok());
             assert!(validate_java(&java, !hope).is_err());
         }
+    }
+
+    #[test]
+    fn antitamper_setting_defaults_off_for_existing_preferences() {
+        let old: Preferences = serde_json::from_str("{}").unwrap();
+        assert!(!old.antitamper);
+        let enabled: Preferences = serde_json::from_str(r#"{"antitamper":true}"#).unwrap();
+        assert!(enabled.antitamper);
+        let saved = serde_json::to_string(&enabled).unwrap();
+        assert!(saved.contains(r#""antitamper":true"#));
     }
 }

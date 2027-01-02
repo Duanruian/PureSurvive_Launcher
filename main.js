@@ -266,6 +266,7 @@ $("#settings").onclick = () => {
         <div class="preference"><div><strong id="javaTitle">Java ${hope ? 17 : 25}</strong><small id="javaPath">自动管理</small></div><button class="reset" data-action="resetJava" hidden>恢复默认</button><button class="pill" data-action="java">选择文件</button></div>
         <div class="preference"><div><strong id="directoryTitle">游戏目录</strong><small id="directoryPath">默认目录</small></div><button class="reset" data-action="resetDirectory" hidden>恢复默认</button><button class="pill" data-action="directory">选择目录</button></div>
         ${hope ? "" : `<label>启动时进入主菜单（联机）<input id="menu" type="checkbox" ${localStorage.menu === "1" ? "checked" : ""}></label>`}
+        ${hope ? "" : `<label title="通过 ESOV1 2.0 加密容器与写回覆盖层保护游戏文件；仅在 PureSurvive（Fabric）生效">ESOV1 2.0 反修改<input id="antitamper" type="checkbox"></label>`}
       </div>
       <div class="pathNote"><span>切换目录不会迁移存档</span><button id="openDir">打开游戏目录</button></div>
       <div class="pane preference"><div><strong id="updateTitle">启动器更新</strong><small id="updateInfo"></small></div><button class="pill" id="updateLauncher"></button></div>
@@ -322,6 +323,13 @@ $("#settings").onclick = () => {
         const el = $("#" + id);
         el.textContent = el.title = value;
       }
+      if (!hope && $("#antitamper")) {
+        $("#antitamper").checked = !!p.antitamper;
+        if (p.antitamper && p.antitamperContainer) {
+          $("#directoryPath").textContent =
+            $("#directoryPath").title = p.antitamperContainer;
+        }
+      }
       $('[data-action="resetJava"]').hidden = !p.java;
       $('[data-action="resetDirectory"]').hidden = !p.custom;
     } catch (e) {
@@ -340,6 +348,39 @@ $("#settings").onclick = () => {
   if (!hope)
     $("#menu").onchange = (e) =>
       (localStorage.menu = e.target.checked ? "1" : "0");
+  if (!hope) {
+    const antitamper = $("#antitamper");
+    antitamper.onchange = async () => {
+      const wanted = antitamper.checked;
+      antitamper.disabled = true;
+      $("#prefsError").textContent = "";
+      try {
+        if (!app) throw new Error("请在 Tauri 桌面版中使用此功能");
+        const p = await app.core.invoke("preferences", {
+          hope,
+          action: "antitamper",
+          antitamper: wanted,
+        });
+        if (!panel.isConnected) return;
+        antitamper.checked = !!p.antitamper;
+        $("#directoryPath").textContent =
+          $("#directoryPath").title =
+            p.antitamper && p.antitamperContainer
+              ? p.antitamperContainer
+              : p.directory;
+        toast(
+          p.antitamper
+            ? "已启用 ESOV1 2.0 反修改，下次启动生效"
+            : "已关闭 ESOV1 2.0 反修改，下次启动生效",
+        );
+      } catch (e) {
+        antitamper.checked = !wanted;
+        if (panel.isConnected) $("#prefsError").textContent = String(e);
+      } finally {
+        antitamper.disabled = false;
+      }
+    };
+  }
   $("#openDir").onclick = (e) =>
     pending(e.currentTarget, "正在打开…", async () => {
       if (!app) return toastDesktop();
