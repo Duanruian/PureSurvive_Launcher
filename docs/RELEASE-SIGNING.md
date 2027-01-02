@@ -78,3 +78,14 @@ node /opt/esov1-signer/admin-cli.cjs sign /root/release-request.json /root/relea
 - **这是第一层“不可变发布审批”**：当前 Guard 仍使用客户端环境变量中的写密钥和可写覆盖层，能写回任何被允许写入的挂载路径；所以签名可以阻止伪造容器在下次反修改启动时通过，但还不能在本次游戏会话中阻止被批准进程写入模组目录，也不能防止用户在运行期注入/内存修改。下一步必须把 Guard 挂载改为只读受保护根或路径级拒绝写入，并把合法存档/选项放进明确的可写白名单路径；同时游戏服务器在线校验发布序号、受保护状态和玩家行为，不能只信本地验签回执。
 - 本地 sequence 状态文件由用户可控制，可被删除以尝试旧清单回放；服务器必须保存并强制最新签名序号/发布策略，离线本地状态只提高随手回滚成本。
 - 目前只签了服务器自测冒烟文档，尚无真实 `.eso` 的生产签名清单；需要真实容器、经授权的明文受保护文件列表和管理员签发后才能在生产启用。
+
+## v3 启动器第一阶段（已实现协议层）
+
+目标：把“写权限/签名私钥”彻底移出客户端，客户端只有固定公钥和可被提取的短期 CK。
+
+- 服务端新增 `POST /v1/admin/publish`：管理员提交已签请求和 32 字节 CK；服务创建单调 sequence 的 signed envelope，并把 envelope+CK 存储到 DynamicUser 的私密 `releases/<sequence>.json`；HTTP 响应仅含公开 envelope。
+- 管理员通过 `POST /v1/admin/tokens` 签发启动器领取令牌（明文只返回一次，状态只保存哈希）；可 `POST /v1/admin/tokens/revoke` 撤销。
+- `GET /v1/release/current` 只接受有效未撤销的启动器 Bearer 令牌，返回 `esov1.release-access.v1`：最新已签名 release envelope、keyId、`contentKey`（base64url 32 字节 CK）、`leaseExpiresAt`（服务时间 +300 秒），`Cache-Control: no-store`。401/404 不带密钥。服务已部署 active，未认证请求实测 401。
+- Rust `release_access.rs`：`fetch_current_release` 只允许 HTTPS（仅 localhost/127.0.0.1/::1 测试可 HTTP，URL 不能含凭据）；令牌至少 32 字符、每会话外部提供，不编译进程序/不持久化/不打印；响应上限 8MB；`parse_access_response` 强制 schema/keyId、租约未过期、CK 32 字节非全零、再用固定 Ed25519 公钥验证 release。`ContentLease` 不实现 Serialize，以 `zeroize::Zeroizing<Vec<u8>>` 持有 CK，Drop 时清零。
+- 测试：Node signer **5/5**（新增管理员发布/私有 CK/令牌领取/撤销 401）；Rust `cargo test --offline` **19 passed /3 ignored**（新增 CK 解析/过期/错长度/篡改签名拒绝/HTTP 限制）。
+- **仍未完成**：`release_access` 尚未接进 Tauri 登录/设置 UI 或启动流程；目前启动器还没有一个可用的 v3 只读挂载路径。下一步必须在 Guard `EsoApiServer`/`GuardMountService` 增加 read-only mount（读角色不写回、无客户端写密钥），并把 Minecraft 的受保护根只读、合法写入目录分离；之后才制作第一个 v3 `.eso`。在此之前不要调用管理员 publish 装正式 CK。

@@ -49,6 +49,37 @@ function createApp({ privateKeyPem, adminToken, stateFile, now = () => Math.floo
     if (!Number.isSafeInteger(saved.lastSequence) || saved.lastSequence < 0) throw new Error('invalid signer state');
     state.lastSequence = saved.lastSequence;
   }
+  const stateDir = path.dirname(stateFile);
+  const releaseDir = path.join(stateDir, 'releases');
+  const tokensFile = path.join(stateDir, 'launcher-tokens.json');
+  fs.mkdirSync(releaseDir, { recursive: true, mode: 0o700 });
+  let tokens = {};
+  if (fs.existsSync(tokensFile)) {
+    const saved = JSON.parse(fs.readFileSync(tokensFile, 'utf8'));
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('invalid token state');
+    tokens = saved;
+  }
+  const hashToken = (token) => crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+  function saveTokens() {
+    const temp = tokensFile + '.tmp-' + process.pid;
+    fs.writeFileSync(temp, JSON.stringify(tokens) + '\n', { mode: 0o600 });
+    fs.renameSync(temp, tokensFile);
+  }
+  function bearer(req) {
+    const header = req.headers.authorization;
+    return typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7) : '';
+  }
+  function launcherAuthorized(req) {
+    const token = bearer(req);
+    if (token.length < 32) return false;
+    const record = tokens[hashToken(token)];
+    return !!record && !record.revoked;
+  }
+  function atomicPrivateJson(file, value) {
+    const temp = file + '.tmp-' + process.pid;
+    fs.writeFileSync(temp, JSON.stringify(value) + '\n', { mode: 0o600 });
+    fs.renameSync(temp, file);
+  }
 
   function nextSequence() {
     const sequence = state.lastSequence + 1;
@@ -77,6 +108,65 @@ function createApp({ privateKeyPem, adminToken, stateFile, now = () => Math.floo
         const request = await readJson(req);
         const signed = createSignedRelease(request, privateKeyPem, nextSequence(), now());
         return send(res, 200, signed);
+      }
+      if (url.pathname === '/v1/admin/publish') {
+        if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
+        if (!authorized(req.headers.authorization, adminToken)) return send(res, 401, { error: 'unauthorized' });
+        const body = await readJson(req);
+        if (!body || body.schema !== 'esov1.publish-request.v1' || typeof body.request !== 'object' || Array.isArray(body.request)) {
+          return send(res, 400, { error: 'invalid_request' });
+        }
+        if (typeof body.contentKey !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(body.contentKey)) {
+          return send(res, 400, { error: 'invalid_content_key' });
+        }
+        const contentKey = Buffer.from(body.contentKey, 'base64url');
+        if (contentKey.length !== 32 || contentKey.every((byte) => byte === 0)) {
+          return send(res, 400, { error: 'invalid_content_key' });
+        }
+        const sequence = nextSequence();
+        const envelope = createSignedRelease(body.request, privateKeyPem, sequence, now());
+        atomicPrivateJson(path.join(releaseDir, `${sequence}.json`), {
+          schema: 'esov1.private-release.v1',
+          envelope,
+          contentKey: body.contentKey,
+          storedAt: now(),
+        });
+        return send(res, 200, envelope);
+      }
+      if (url.pathname === '/v1/admin/tokens' && req.method === 'POST') {
+        if (!authorized(req.headers.authorization, adminToken)) return send(res, 401, { error: 'unauthorized' });
+        const body = await readJson(req);
+        if (body?.schema !== 'esov1.token-request.v1' || typeof body.label !== 'string' || !body.label || body.label.length > 128) {
+          return send(res, 400, { error: 'invalid_request' });
+        }
+        const token = crypto.randomBytes(32).toString('base64url');
+        tokens[hashToken(token)] = { label: body.label, issuedAt: now(), revoked: false };
+        saveTokens();
+        return send(res, 200, { schema: 'esov1.launcher-token.v1', token, keyId });
+      }
+      if (url.pathname === '/v1/admin/tokens/revoke' && req.method === 'POST') {
+        if (!authorized(req.headers.authorization, adminToken)) return send(res, 401, { error: 'unauthorized' });
+        const body = await readJson(req);
+        if (body?.schema !== 'esov1.token-revoke.v1' || typeof body.token !== 'string') return send(res, 400, { error: 'invalid_request' });
+        const hash = hashToken(body.token);
+        if (Object.hasOwn(tokens, hash)) tokens[hash].revoked = true;
+        saveTokens();
+        return send(res, 200, { revoked: Object.hasOwn(tokens, hash) });
+      }
+      if (url.pathname === '/v1/release/current') {
+        if (req.method !== 'GET') return send(res, 405, { error: 'method_not_allowed' });
+        if (!launcherAuthorized(req)) return send(res, 401, { error: 'unauthorized' });
+        const sequences = fs.readdirSync(releaseDir).map((name) => /^(\d+)\.json$/.exec(name)?.[1]).filter(Boolean).map(Number).sort((a, b) => a - b);
+        if (sequences.length === 0) return send(res, 404, { error: 'no_release' });
+        const saved = JSON.parse(fs.readFileSync(path.join(releaseDir, `${sequences.at(-1)}.json`), 'utf8'));
+        const leaseSeconds = 300;
+        return send(res, 200, {
+          schema: 'esov1.release-access.v1',
+          keyId,
+          release: saved.envelope,
+          contentKey: saved.contentKey,
+          leaseExpiresAt: now() + leaseSeconds,
+        });
       }
       return send(res, 404, { error: 'not_found' });
     } catch (error) {

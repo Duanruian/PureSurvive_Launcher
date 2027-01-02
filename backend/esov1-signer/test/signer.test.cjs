@@ -91,3 +91,45 @@ test('HTTP service authenticates admin and sequence cannot roll back across rest
   });
   assert.equal(verifySignedRelease(await after.json(), publicPem).sequence, 3);
 });
+
+test('v3 publish stores CK privately; launcher token receives latest signed release only', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'esov1-v3-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const adminToken = crypto.randomBytes(32).toString('base64url');
+  const app = createApp({ privateKeyPem: privatePem, adminToken, stateFile: path.join(dir, 'state.json'), now: () => now });
+  await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const base = `http://127.0.0.1:${app.address().port}`;
+  const admin = { authorization: 'Bearer ' + adminToken, 'content-type': 'application/json' };
+  const contentKey = crypto.randomBytes(32).toString('base64url');
+  const published = await fetch(base + '/v1/admin/publish', {
+    method: 'POST', headers: admin,
+    body: JSON.stringify({ schema: 'esov1.publish-request.v1', request, contentKey }),
+  });
+  assert.equal(published.status, 200);
+  assert.equal(verifySignedRelease(await published.json(), publicPem).sequence, 1);
+  const releaseFile = path.join(dir, 'releases', '1.json');
+  if (process.platform !== 'win32') assert.equal(fs.statSync(releaseFile).mode & 0o777, 0o600);
+  assert.equal(JSON.parse(fs.readFileSync(releaseFile, 'utf8')).contentKey, contentKey);
+  const tokenResponse = await fetch(base + '/v1/admin/tokens', {
+    method: 'POST', headers: admin,
+    body: JSON.stringify({ schema: 'esov1.token-request.v1', label: 'test-launcher' }),
+  });
+  assert.equal(tokenResponse.status, 200);
+  const launcherToken = (await tokenResponse.json()).token;
+  assert.equal((await fetch(base + '/v1/release/current')).status, 401);
+  const access = await fetch(base + '/v1/release/current', { headers: { authorization: 'Bearer ' + launcherToken } });
+  assert.equal(access.status, 200);
+  assert.equal(access.headers.get('cache-control'), 'no-store');
+  const bundle = await access.json();
+  assert.equal(bundle.schema, 'esov1.release-access.v1');
+  assert.equal(bundle.contentKey, contentKey);
+  assert.equal(bundle.leaseExpiresAt, now + 300);
+  assert.equal(verifySignedRelease(bundle.release, publicPem).sequence, 1);
+  const revoked = await fetch(base + '/v1/admin/tokens/revoke', {
+    method: 'POST', headers: admin,
+    body: JSON.stringify({ schema: 'esov1.token-revoke.v1', token: launcherToken }),
+  });
+  assert.equal((await revoked.json()).revoked, true);
+  assert.equal((await fetch(base + '/v1/release/current', { headers: { authorization: 'Bearer ' + launcherToken } })).status, 401);
+});

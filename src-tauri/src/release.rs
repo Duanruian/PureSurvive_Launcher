@@ -176,6 +176,11 @@ impl ReleaseManifest {
         &self.inner.version
     }
 
+    #[allow(dead_code)]
+    pub fn key_id(&self) -> &str {
+        &self.inner.key_id
+    }
+
     pub fn sequence(&self) -> u64 {
         self.inner.sequence
     }

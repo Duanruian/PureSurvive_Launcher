@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod peer;
 mod release;
+mod release_access;
 mod settings;
 mod storage;
 mod updater;
