@@ -89,3 +89,13 @@ node /opt/esov1-signer/admin-cli.cjs sign /root/release-request.json /root/relea
 - Rust `release_access.rs`：`fetch_current_release` 只允许 HTTPS（仅 localhost/127.0.0.1/::1 测试可 HTTP，URL 不能含凭据）；令牌至少 32 字符、每会话外部提供，不编译进程序/不持久化/不打印；响应上限 8MB；`parse_access_response` 强制 schema/keyId、租约未过期、CK 32 字节非全零、再用固定 Ed25519 公钥验证 release。`ContentLease` 不实现 Serialize，以 `zeroize::Zeroizing<Vec<u8>>` 持有 CK，Drop 时清零。
 - 测试：Node signer **5/5**（新增管理员发布/私有 CK/令牌领取/撤销 401）；Rust `cargo test --offline` **19 passed /3 ignored**（新增 CK 解析/过期/错长度/篡改签名拒绝/HTTP 限制）。
 - **仍未完成**：`release_access` 尚未接进 Tauri 登录/设置 UI 或启动流程；目前启动器还没有一个可用的 v3 只读挂载路径。下一步必须在 Guard `EsoApiServer`/`GuardMountService` 增加 read-only mount（读角色不写回、无客户端写密钥），并把 Minecraft 的受保护根只读、合法写入目录分离；之后才制作第一个 v3 `.eso`。在此之前不要调用管理员 publish 装正式 CK。
+
+### v3 第二轮：Guard 只读挂载 API（已实现并真机冒烟）
+
+- `EsoWinFspMount.OpenReadOnlyAt(esoPath,key,mountPath)`：只接受非 Write 角色解锁的卷，不创建 COW/Guard 覆盖层；`EsoWinFspFileSystem` 在两覆盖层均为空时将所有创建/写入/删除/改名/截断回调返回写保护/MediaWriteProtected。
+- `GuardMountService.MountReadOnly`：只允许 Read/Recovery 角色及 ISO 载荷；对 `.eso` 持 `FileShare.Read` 只读共享句柄；不创建加密覆盖层/store/WriteGuard，不提供 allow-client；Unmount(save=true) 实际返回 `Saved=false`，不进入写回。
+- `EsoApiServer` 新增 `POST /v1/mount-readonly`（执行会话鉴权）：Write 角色/写凭据被 400 `write_credential_forbidden` 拒绝；`POST /v1/unmount` 允许只读挂载正常卸载，仍拒绝对只读会话执行 allow-client/revoke；写接口仍只 `canWrite` 可用。
+- Rust `antitamper.rs`：`GuardClient.unlock_read_only` 拒绝 writable=true 的响应；`mount_read_only` 强制响应 `readOnly=true`；`Protection.read_only` 的 `approve_client` 不调用写守卫 allow-client；仍保留 release 验签与容器哈希检查。
+- **真机冒烟（自包含 Eso.Studio.exe --guard-api + WinFsp + 示例只读密钥）**：解锁响应 `writable=false`；`/v1/mount-readonly` 返回 `readOnly=true`、`members=0`，挂载点可见 6 个根条目（README/assets/docs 等）；新建文件失败、向现有 README 追加失败；`/v1/unmount {save:true}` 返回 `saved=false`、`只读挂载已卸载，未写回容器`，挂载点自动消失，容器 SHA-256 完全不变。
+- 自包含 Guard 运行时更新到 `esov1-runtime/win-x64.zip`，83,953,293 字节，SHA-256 `bc95ca212b9306e385107f71fec9ce6591ca3b194e970ddbe8ac1e98d585dd0a`；更新后启动器安装包 89,311,680 字节 hash `6cdac44e6bf51bec0c7adbb456dd6975a2a322415d118ca6eb8b141324e9473b`。
+- **本轮仍未接线 v3 启动流程**：`begin` 还是 v2 写密钥路径；需要在下一轮新增 `begin_readonly`（调用 `fetch_current_release` 得 CK、只读解锁、mount-readonly、验签/校验清单）、让 Minecraft 从只读保护根读取而把日志/存档放到独立可写目录，并在 Tauri 登录后提供领取令牌。正式 `.eso` 仍需更后阶段制作。

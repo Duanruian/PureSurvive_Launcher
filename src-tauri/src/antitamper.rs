@@ -61,6 +61,7 @@ pub struct Protection {
     child: Option<Child>,
     mount_path: PathBuf,
     release_manifest: crate::release::ReleaseManifest,
+    read_only: bool,
     mounted: bool,
     client_approved: bool,
     finished: bool,
@@ -81,6 +82,10 @@ impl Protection {
     }
 
     pub fn approve_client(&mut self, pid: u32) -> Result<()> {
+        if self.read_only {
+            self.client_approved = true;
+            return Ok(());
+        }
         self.guard
             .allow_client(pid)
             .context("ESOV1 2.0 反修改拒绝登记游戏进程")?;
@@ -206,6 +211,7 @@ pub fn begin(hope: bool) -> Result<Protection> {
             child: None,
             mount_path: PathBuf::from(mounted),
             release_manifest: manifest,
+            read_only: false,
             mounted: true,
             client_approved: false,
             finished: false,
@@ -550,11 +556,11 @@ impl GuardClient {
         Ok(text)
     }
 
-    fn unlock(&mut self, write_key: &str) -> Result<()> {
+    fn submit_unlock(&mut self, key: &str) -> Result<UnlockResult> {
         let text = self.request(
             reqwest::Method::POST,
             "v1/session/unlock",
-            Some(&json!({ "key": write_key })),
+            Some(&json!({ "key": key })),
             false,
             Some(GUARD_REQUEST_TIMEOUT),
         )?;
@@ -563,10 +569,26 @@ impl GuardClient {
         if result.token.is_empty() {
             bail!("ESOV1 Guard 解锁响应缺少会话令牌");
         }
+        self.session = Some(result.token.clone());
+        Ok(result)
+    }
+
+    fn unlock(&mut self, write_key: &str) -> Result<()> {
+        let result = self.submit_unlock(write_key)?;
         if !result.writable {
             bail!("ESOV1 容器密钥不是写入等级，无法启用反修改挂载");
         }
-        self.session = Some(result.token);
+        Ok(())
+    }
+
+    /// v3: submit only the server-delivered read/recovery credential. A write
+    /// grade response is rejected so the launcher never obtains save authority.
+    #[allow(dead_code)]
+    fn unlock_read_only(&mut self, read_key: &str) -> Result<()> {
+        let result = self.submit_unlock(read_key)?;
+        if result.writable {
+            bail!("v3 只读会话拒绝写入等级凭据");
+        }
         Ok(())
     }
 
@@ -587,6 +609,28 @@ impl GuardClient {
             .as_str()
             .filter(|value| !value.is_empty())
             .context("ESOV1 Guard 挂载响应缺少 mountPath")?;
+        Ok(mounted.to_string())
+    }
+
+    /// v3 immutable mount. The Guard endpoint refuses Write roles and has no
+    /// overlay/allow-client/write-back path.
+    #[allow(dead_code)]
+    fn mount_read_only(&self, mount_path: &Path) -> Result<String> {
+        let text = self.request(
+            reqwest::Method::POST,
+            "v1/mount-readonly",
+            Some(&json!({ "mountPath": mount_path.to_string_lossy() })),
+            true,
+            Some(GUARD_REQUEST_TIMEOUT),
+        )?;
+        let value: Value = serde_json::from_str(&text).context("ESOV1 Guard 只读挂载响应无效")?;
+        if value["readOnly"] != true {
+            bail!("ESOV1 Guard 没有确认只读挂载");
+        }
+        let mounted = value["mountPath"]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .context("ESOV1 Guard 只读挂载响应缺少 mountPath")?;
         Ok(mounted.to_string())
     }
 
