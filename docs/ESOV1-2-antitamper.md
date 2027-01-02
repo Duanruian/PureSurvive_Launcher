@@ -37,15 +37,15 @@ Guard 运行时已随分支放在 `src-tauri/esov1-guard/`，`package.ps1` 会�
 | 名称 | 必需 | 默认/说明 |
 |---|---|---|
 | `ESOV1_WRITE_KEY` | 启用时必需 | 只读入内存用于 `/v1/session/unlock`；不写前端、日志、配置或游戏进程环境。 |
-| `ESOV1_CONTAINER_PATH` | 可选 | 必须绝对路径；默认 `%LOCALAPPDATA%\cn.puresurvive.launcher\ESOV1\containers\pure.eso`。 |
-| `ESOV1_MOUNT_PATH` | 可选 | 必须绝对路径；默认 `%LOCALAPPDATA%\cn.puresurvive.launcher\ESOV1\mounts\pure`。 |
+| `ESOV1_CONTAINER_PATH` | 可选 | 必须绝对路径；默认 `<安装目录>\data\eso\containers\pure.eso`。 |
+| `ESOV1_MOUNT_PATH` | 可选 | 必须绝对路径；默认 `<安装目录>\data\eso\mounts\pure`。 |
 | `ESOV1_GUARD_DIR` | 可选 | 指定包含 `Eso.Studio.exe` 的 Guard 运行时目录；默认先找发布包 `exe目录/esov1/guard`，开发时回退到 `src-tauri/esov1-guard`。选中的运行时只复制白名单文件到本地缓存。 |
 
 启用后设置页显示的“游戏目录”切换为容器路径所在的目录，方便放/取 `.eso`；挂载期间真实游戏工作目录是 Guard 返回的挂载点。未启用时仍使用原来的普通游戏目录。
 
 ## 启动/退出流程
 
-1. 校验 `ESOV1_WRITE_KEY`、容器、宿主运行时；把允许的运行文件复制到 `%LOCALAPPDATA%\cn.puresurvive.launcher\ESOV1\runtime\guard-<内容指纹>`（版本化缓存，避免升级覆盖正在运行的宿主），排除 `logs/data`、PDB 等状态或调试文件。
+1. 校验 `ESOV1_WRITE_KEY`、容器、宿主运行时；把允许的运行文件复制到 `<安装目录>\data\eso\runtime\guard-<内容指纹>`（版本化缓存，避免升级覆盖正在运行的宿主），排除 `logs/data`、PDB 等状态或调试文件。
 2. 以净化后的最小环境启动 `Eso.Studio.exe --guard-api <容器>`；每次启动生成新的 256-bit 随机 `ESO_API_KEY`，只交给本次 Guard 宿主。
 3. 用本次 PID、端口、容器规范化路径和 HMAC-SHA256 证明校验 `data/guard-api.json`，然后 `unlock` → `mount`。
 4. PureSurvive 原有的下载、哈希预检、解压 Java、启动前校验都在 Guard 的挂载目录执行；游戏文件改动只进入写回覆盖层。
@@ -72,7 +72,7 @@ cargo check --locked
 cargo build --release --locked --features custom-protocol
 ```
 
-测试覆盖：Guard 就绪 HMAC 与 PID/端口/容器校验、运行时缓存白名单与内容指纹升级、游戏子进程环境移除 ESOV1 秘密、偏好设置默认关闭并兼容旧 JSON、Hope 路径明确拒绝、原项目已有白名单测试。本次使用 Rust 1.101.0 验证：`cargo test --locked` **8 passed / 3 ignored**（3 项是上游既有联网/人工 live 测试）、`cargo check --locked` 通过、release 构建通过；`npm ci`、`npm run build` 与 `node --check` 通过。脱敏后的 Guard 宿主运行副本在缺少容器时按预期以退出码 2 返回，证明处理后的程序集可加载。
+测试覆盖：Guard 就绪 HMAC 与 PID/端口/容器校验、运行时缓存白名单与内容指纹升级、游戏子进程环境移除 ESOV1 秘密、偏好设置默认关闭并兼容旧 JSON、Hope 路径明确拒绝、原项目已有白名单测试。本次使用 Rust 1.101.0 验证：`cargo test --locked` **11 passed / 3 ignored**（3 项是上游既有联网/人工 live 测试）、`cargo check --locked` 通过、release 构建通过；`npm ci`、`npm run build` 与 `node --check` 通过。脱敏后的 Guard 宿主运行副本在缺少容器时按预期以退出码 2 返回，证明处理后的程序集可加载。
 
 前端可在仓库根目录执行 `npm ci`、`npm run build`。`package.ps1` 需要先生成 `dist/index.html` 与 `src-tauri/target/release/puresurvive.exe`，之后会把 Guard 运行时复制到 `release/esov1/guard` 并打包。
 

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod peer;
 mod settings;
+mod storage;
 mod updater;
 mod antitamper;
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -20,7 +21,7 @@ use std::{
     sync::{atomic::Ordering, Mutex},
     time::Duration,
 };
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 const AUTH: &str = "https://auth.mc-user.com:233/a7f5d138b9ab11f18ae302222b001b2b";
 const SERVER: &str = "36.140.129.55:25565";
 const FILES: &str = include_str!("../files.json");
@@ -56,16 +57,16 @@ fn logout() {
     *ACCOUNT.lock().unwrap() = None
 }
 #[tauri::command]
-fn folder(app: AppHandle, hope: bool) -> Result<(), String> {
+fn folder(hope: bool) -> Result<(), String> {
     (|| -> Result<()> {
-        let prefs = settings::load(&app, hope)?;
+        let prefs = settings::load(hope)?;
         let path = if !hope && prefs.antitamper {
-            let container = antitamper::container_path(&app)?;
+            let container = antitamper::container_path()?;
             let parent = container.parent().context("ESOV1 容器路径无效")?;
             fs::create_dir_all(parent)?;
             parent.to_path_buf()
         } else {
-            prefs.root(&app, hope)?
+            prefs.root(hope)?
         };
         Command::new("explorer.exe").arg(path).spawn()?;
         Ok(())
@@ -253,13 +254,13 @@ async fn launch(
         ensure!((2..=16).contains(&ram), "内存配置错误");
         ensure!((1..=512).contains(&threads),"下载线程数应为 1–512");
         let account = ACCOUNT.lock().unwrap().clone().context("请先登录")?;
-        let prefs=settings::load(&app,hope)?;
+        let prefs=settings::load(hope)?;
         if prefs.antitamper { antitamper::ensure_launch_supported(hope)?; }
         if let Some(java)=&prefs.java {settings::validate_java(java,hope)?;}
         let mut files: Vec<FileSpec> = serde_json::from_str(FILES)?;
         if prefs.java.is_some(){files.retain(|f|f.path!="java.zip");}
         let mods = selection(mods, &files)?;
-        let dir = prefs.root(&app,hope)?;
+        let dir = prefs.root(hope)?;
         let progress = |s: String| {
             let _ = app.emit("progress", s);
         };
@@ -283,7 +284,7 @@ async fn launch(
             return Ok(());
         }
         let mut protection = if prefs.antitamper {
-            Some(antitamper::begin(&app, hope)?)
+            Some(antitamper::begin(hope)?)
         } else {
             None
         };

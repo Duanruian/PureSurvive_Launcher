@@ -207,7 +207,9 @@ function renderUpdate() {
       ? "正在下载…"
       : "正在检查…"
     : updateInfo?.newer
-      ? `下载启动器 v${updateInfo.latest}`
+      ? updateInfo.installer
+        ? `下载并安装 v${updateInfo.latest}`
+        : `下载启动器 v${updateInfo.latest}`
       : "检查启动器更新";
   $("#updateInfo").textContent = updateInfo
     ? `当前 v${updateInfo.current} · ${updateInfo.newer ? "有新版本" : "已是最新版"}`
@@ -223,12 +225,18 @@ async function checkUpdate(auto = false) {
   try {
     updateInfo = await app.core.invoke("launcher_update", { requested });
     $("#settings").classList.toggle("has-update", updateInfo.newer);
-    if (requested)
+    if (requested && updateInfo.installing)
+      toast(
+        `更新包已校验，正在安装 v${updateInfo.latest}，启动器即将退出并自动重新打开`,
+      );
+    else if (requested)
       alert(
-        "更新包已校验，下载目录已打开。请退出启动器，解压新版后运行 PureSurvive.exe。",
+        "更新包已校验，下载目录已打开。请退出启动器，运行新版安装包或解压后运行 PureSurvive.exe。",
       );
     else if (auto && updateInfo.newer)
-      toast(`启动器 v${updateInfo.latest} 已发布，请在设置中下载`);
+      toast(
+        `启动器 v${updateInfo.latest} 已发布，请在设置中${updateInfo.installer ? "下载并安装" : "下载"}`,
+      );
   } catch (e) {
     updateInfo = null;
     if (!auto) alert(`更新失败：${e}`);

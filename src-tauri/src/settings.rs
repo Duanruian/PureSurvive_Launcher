@@ -1,4 +1,5 @@
 use super::*;
+use crate::storage;
 use serde::Serialize;
 
 #[derive(Default, Deserialize, Serialize)]
@@ -8,32 +9,29 @@ pub struct Preferences {
     #[serde(default)]
     pub antitamper: bool,
 }
-fn file(app: &AppHandle, hope: bool) -> Result<PathBuf> {
-    Ok(app
-        .path()
-        .app_config_dir()?
-        .join(if hope { "hope.json" } else { "pure.json" }))
+fn file(hope: bool) -> Result<PathBuf> {
+    Ok(storage::config_dir()?.join(if hope { "hope.json" } else { "pure.json" }))
 }
-pub fn load(app: &AppHandle, hope: bool) -> Result<Preferences> {
-    match fs::read(file(app, hope)?) {
+pub fn load(hope: bool) -> Result<Preferences> {
+    match fs::read(file(hope)?) {
         Ok(data) => Ok(serde_json::from_slice(&data)?),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Preferences::default()),
         Err(e) => Err(e.into()),
     }
 }
 impl Preferences {
-    fn path(&self, app: &AppHandle, hope: bool) -> Result<PathBuf> {
+    fn path(&self, hope: bool) -> Result<PathBuf> {
         Ok(self
             .directory
             .clone()
-            .unwrap_or(app.path().app_local_data_dir()?.join(if hope {
+            .unwrap_or(storage::games_dir()?.join(if hope {
                 "Hope-and-Despair"
             } else {
                 "PureSurvive-26.3"
             })))
     }
-    pub fn root(&self, app: &AppHandle, hope: bool) -> Result<PathBuf> {
-        let path = self.path(app, hope)?;
+    pub fn root(&self, hope: bool) -> Result<PathBuf> {
+        let path = self.path(hope)?;
         fs::create_dir_all(&path).context("无法创建游戏目录")?;
         ensure!(!linked(&path)?, "请选择非链接目录");
         Ok(path)
@@ -72,13 +70,12 @@ pub fn validate_java(path: &Path, hope: bool) -> Result<()> {
 }
 #[tauri::command]
 pub async fn preferences(
-    app: AppHandle,
     hope: bool,
     action: String,
     antitamper: Option<bool>,
 ) -> Result<Value, String> {
     worker(move || {
-        let mut p = load(&app, hope)?;
+        let mut p = load(hope)?;
         if action != "read" {
             let _guard = RUN
                 .try_lock()
@@ -104,7 +101,7 @@ pub async fn preferences(
                                 && !path.to_string_lossy().contains(';'),
                             "请选择普通文件夹，路径不能包含分号"
                         );
-                        let default = Preferences::default().path(&app, hope)?;
+                        let default = Preferences::default().path(hope)?;
                         let marker = path.join(if hope {
                             ".hope-instance"
                         } else {
@@ -133,7 +130,7 @@ pub async fn preferences(
                 }
                 _ => bail!("未知设置"),
             }
-            let target = file(&app, hope)?;
+            let target = file(hope)?;
             let parent = target.parent().unwrap();
             fs::create_dir_all(parent)?;
             let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
@@ -141,13 +138,13 @@ pub async fn preferences(
             tmp.persist(target)?;
         }
         let container = if p.antitamper && !hope {
-            antitamper::container_path(&app).ok()
+            antitamper::container_path().ok()
         } else {
             None
         };
         Ok(json!({
             "java": p.java,
-            "directory": p.path(&app, hope)?,
+            "directory": p.path(hope)?,
             "custom": p.directory.is_some(),
             "antitamper": p.antitamper,
             "antitamperContainer": container

@@ -4,6 +4,7 @@
 //! logged, or passed to Minecraft.  The Guard host receives a fresh random
 //! per-launch API key in a cleared/minimal environment.
 
+use crate::storage;
 use anyhow::{bail, Context, Result};
 use base64::Engine;
 use hmac::{Hmac, Mac};
@@ -17,7 +18,6 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -34,8 +34,6 @@ const GUARD_ENV_ALLOWLIST: &[&str] = &[
     "TEMP",
     "TMP",
     "USERPROFILE",
-    "APPDATA",
-    "LOCALAPPDATA",
     "ProgramData",
     "ProgramFiles",
     "ProgramFiles(x86)",
@@ -143,19 +141,19 @@ impl Drop for Protection {
 /// Start the bundled Guard host, unlock the container with `ESOV1_WRITE_KEY`,
 /// and mount a write overlay. The returned session owns the mount until
 /// `finish` (or Drop) unmounts it.
-pub fn begin(app: &AppHandle, hope: bool) -> Result<Protection> {
+pub fn begin(hope: bool) -> Result<Protection> {
     ensure_launch_supported(hope)?;
     let source = resolve_guard_source()?;
-    let runtime = runtime_cache(app)?.join(runtime_id(&source)?);
+    let runtime = runtime_cache()?.join(runtime_id(&source)?);
     sync_runtime(&source, &runtime)?;
-    let container = container_path(app)?;
+    let container = container_path()?;
     if !container.is_file() {
         bail!(
             "找不到 ESOV1 2.0 容器：{}。请先把 PureSurvive 游戏目录打包为 .eso 容器并放到该位置，或设置 ESOV1_CONTAINER_PATH。",
             container.display()
         );
     }
-    let mount_path = mount_path(app)?;
+    let mount_path = mount_path()?;
     if let Some(parent) = mount_path.parent() {
         fs::create_dir_all(parent).context("无法创建 ESOV1 挂载点的父目录")?;
     }
@@ -206,7 +204,7 @@ pub fn ensure_launch_supported(hope: bool) -> Result<()> {
 }
 
 /// The container path can be overridden with `ESOV1_CONTAINER_PATH`.
-pub fn container_path(app: &AppHandle) -> Result<PathBuf> {
+pub fn container_path() -> Result<PathBuf> {
     if let Some(value) = env::var_os("ESOV1_CONTAINER_PATH").filter(|value| !value.is_empty()) {
         let path = PathBuf::from(value);
         if !path.is_absolute() {
@@ -214,26 +212,15 @@ pub fn container_path(app: &AppHandle) -> Result<PathBuf> {
         }
         return Ok(path);
     }
-    Ok(app
-        .path()
-        .app_local_data_dir()
-        .context("无法定位启动器数据目录")?
-        .join("ESOV1")
-        .join("containers")
-        .join("pure.eso"))
+    Ok(storage::eso_dir()?.join("containers").join("pure.eso"))
 }
 
-fn mount_path(app: &AppHandle) -> Result<PathBuf> {
+fn mount_path() -> Result<PathBuf> {
     let path =
         if let Some(value) = env::var_os("ESOV1_MOUNT_PATH").filter(|value| !value.is_empty()) {
             PathBuf::from(value)
         } else {
-            app.path()
-                .app_local_data_dir()
-                .context("无法定位启动器数据目录")?
-                .join("ESOV1")
-                .join("mounts")
-                .join("pure")
+            storage::eso_dir()?.join("mounts").join("pure")
         };
     if !path.is_absolute() {
         bail!("ESOV1_MOUNT_PATH 必须是绝对路径");
@@ -241,13 +228,8 @@ fn mount_path(app: &AppHandle) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn runtime_cache(app: &AppHandle) -> Result<PathBuf> {
-    Ok(app
-        .path()
-        .app_local_data_dir()
-        .context("无法定位启动器数据目录")?
-        .join("ESOV1")
-        .join("runtime"))
+fn runtime_cache() -> Result<PathBuf> {
+    Ok(storage::eso_dir()?.join("runtime"))
 }
 
 /// Locate the vendored Guard runtime without embedding a developer path.

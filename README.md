@@ -1,10 +1,10 @@
 # PureSurvive 启动器
 
-**[下载 Windows x64 最新正式版](https://github.com/Duanruian/PureSurvive_Launcher/releases/latest/download/PureSurvive-Windows-x64.zip)**
+**[下载 Windows x64 最新正式版](https://github.com/Duanruian/PureSurvive_Launcher/releases/latest/download/PureSurvive-Windows-x64.zip)**。安装程序构建为 `PureSurvive-Setup-x64.exe`，发布正式版时与 ZIP 一并上传。
 
-启动时后台检查本仓库的 GitHub Releases，也可以在「启动器设置」中手动检查。新版发布后点击下载，优先使用 GitHub，失败时依次尝试 gh-proxy.com 和 ghfast.top。按 GitHub API 返回的 SHA-256 校验后打开下载目录。退出启动器，解压新版并运行，游戏数据保留在原目录。版本标签须为 `v主版本.次版本.补丁号`，更新附件名固定为 `PureSurvive-Windows-x64.zip`。
+启动时后台检查本仓库的 GitHub Releases，也可以在「启动器设置」中手动检查。新版发布后优先使用 GitHub，失败时依次尝试 gh-proxy.com 和 ghfast.top，并按 GitHub API 返回的 SHA-256 校验。版本标签须为 `v主版本.次版本.补丁号`。发布版同时提供 `PureSurvive-Setup-x64.exe` 时，安装版会把更新下载到 `<安装目录>\data\updates`，校验后静默覆盖安装并自动重新打开，设置/游戏数据保留；只有 ZIP 时仍下载到该目录并打开，由用户退出、解压新版后运行。
 
-Windows x64 / WebView2 / Tauri 2。解压发布包，保留 `PureSurvive.exe` 与 `WebView2Loader.dll` 在同一目录。首次显示 Logo 和登录窗，后续启动直接弹出登录窗。可关闭登录窗配置模组，启动游戏必须登录。登录仅保留在当前进程。游戏数据在 `%LOCALAPPDATA%\cn.puresurvive.launcher\PureSurvive-26.3`。
+Windows x64 / WebView2 / Tauri 2。安装包默认安装到第一个可用的非 C 盘固定磁盘（例如 `D:\PureSurvive`），不写入 `%APPDATA%` / `%LOCALAPPDATA%`。解压绿色包时保留 `PureSurvive.exe` 与 `WebView2Loader.dll` 在同一目录。首次显示 Logo 和登录窗，后续启动直接弹出登录窗。可关闭登录窗配置模组，启动游戏必须登录。登录仅保留在当前进程。设置、WebView 数据、游戏和更新全部放在 `<安装目录>\data`；PureSurvive 26.3 默认游戏数据在 `<安装目录>\data\games\PureSurvive-26.3`。
 
 `back.mp4` 为原片，`dingzhi.mp4` 和 `poster.jpg` 为随应用编译的视频和首帧。修改后重新构建。开发使用 `npm ci` 和 `npm run tauri dev`。发布可运行 `npm run build` 后执行 `cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo.toml`，GNU 工具链须同时分发对应的 WebView2Loader.dll。若 GNU 链接器不支持中文路径，可用指向 Rust 工具链的纯英文目录联接设置 RUSTFLAGS 的 --sysroot。
 
@@ -20,7 +20,7 @@ Windows x64 / WebView2 / Tauri 2。解压发布包，保留 `PureSurvive.exe` �
 
 选择侧栏的整合包，登录后启动。使用 Minecraft 1.20.1、Forge 47.4.13 和独立 Java 17，默认内存 6 GB。每次启动查询 `Duanruian/Hope_and_despair` 最新正式版的 `.mrpack`；GitHub API 不可用时使用缓存的发行信息，首次使用内置 v19.4.159。文件下载依次尝试 GitHub、gh-proxy.com、ghfast.top，核对 SHA-256；Modrinth 依赖失败时尝试 MCIM 并校验 SHA-512。版本依赖发生变化需更新启动器。
 
-设置中的游戏目录打开 `%LOCALAPPDATA%\cn.puresurvive.launcher\Hope-and-Despair`。每个发行包位于 `instances/<SHA-256>`，升级保留旧实例，存档不会自动迁移。先备份，再复制兼容的 `saves`。安装错误查看 `hope.log`。
+设置中的游戏目录打开 `<安装目录>\data\games\Hope-and-Despair`。每个发行包位于 `instances/<SHA-256>`，升级保留旧实例，存档不会自动迁移。先备份，再复制兼容的 `saves`。安装错误查看 `hope.log`。
 
 重新编译前以 Windows x64 Python 3.14 执行：
 
@@ -54,3 +54,14 @@ Java 21+ 服务源码和 systemd 单元位于 `backend/`。服务器工作目录
 PureSurvive 26.3 的「启动器设置」新增「ESOV1 2.0 反修改」开关。启用后，既有安装/校验/启动流程改在 ESOV1 Guard 挂载目录执行：启动前解锁并挂载 `.eso` 容器，游戏进程登记白名单，正常退出才写回；失败、异常退出或未登记时丢弃覆盖层。`ESOV1_WRITE_KEY` 只从进程环境读取，不进入前端/配置/日志，也不传给游戏子进程。Guard 运行时随发布包中的 `esov1/guard` 分发。
 
 需要 Windows x64、WinFsp 2.x、.NET 9 Desktop Runtime 与真实 ESOV1 2.0 写等级容器。当前仅支持 PureSurvive（Fabric）直接启动；Hope and Despair 由 Python 助手间接启动，不在本分支保护范围。完整配置、安全边界、验证结果与真机验收项见 [ESOV1 2.0 接入说明](docs/ESOV1-2-antitamper.md)。
+
+## 安装程序、路径与更新
+
+安装脚本位于 `installer\PureSurvive.iss`，构建入口 `installer\build-installer.ps1`（需要 Inno Setup 6.7+ 与已执行 `package.ps1` 的完整 `release\`）。输出为 `artifacts\installer\PureSurvive-Setup-x64.exe` 与同名 `.sha256`（独立于 Vite 的 `dist` 前端目录，避免被再次嵌入）。
+
+- 安装界面为简体中文，默认选择从 D 开始的首个本地固定磁盘的 `PureSurvive` 目录，不使用系统盘 C 作为默认值。
+- 安装器使用固定 AppId，安装版带 `.installed` 标记；后续安装包可原位覆盖程序与 Guard 运行时，保留 `data`，卸载也不会删除 `data`。
+- 安装、设置、游戏、容器/Guard 缓存、更新包均在安装目录的 `data` 下，不读写 `%APPDATA%` / `%LOCALAPPDATA%`。请不要把程序放到只读目录。
+- `package.ps1` 生成绿色 ZIP；`build-installer.ps1` 生成安装程序。发布新版本时请同时上传 `PureSurvive-Setup-x64.exe` 和 `PureSurvive-Windows-x64.zip`；GitHub 的 SHA-256 digest 是自动更新校验依据。
+
+完整安装/更新/验证说明见 [安装与更新说明](docs/INSTALLER.md)。
