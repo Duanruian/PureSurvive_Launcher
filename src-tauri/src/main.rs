@@ -6,6 +6,7 @@ mod settings;
 mod storage;
 mod updater;
 mod antitamper;
+mod v3_game;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use rayon::prelude::*;
 use reqwest::blocking::Client;
@@ -258,6 +259,8 @@ async fn launch(
         let account = ACCOUNT.lock().unwrap().clone().context("请先登录")?;
         let prefs=settings::load(hope)?;
         if prefs.antitamper { antitamper::ensure_launch_supported(hope)?; }
+        let v3_requested = prefs.antitamper && std::env::var_os("ESOV1_RELEASE_URL").is_some();
+        if v3_requested { ensure!(prefs.java.is_none(), "v3 只读模式不允许自定义 Java，必须使用签名容器内的 Java"); }
         if let Some(java)=&prefs.java {settings::validate_java(java,hope)?;}
         let mut files: Vec<FileSpec> = serde_json::from_str(FILES)?;
         if prefs.java.is_some(){files.retain(|f|f.path!="java.zip");}
@@ -286,20 +289,35 @@ async fn launch(
             return Ok(());
         }
         let mut protection = if prefs.antitamper {
-            Some(antitamper::begin(hope)?)
+            Some(if v3_requested { antitamper::begin_readonly()? } else { antitamper::begin(hope)? })
         } else {
             None
         };
-        let dir = protection.as_ref().map(|p| p.game_dir().to_path_buf()).unwrap_or(dir);
-        install(&dir, &files, &mods, threads, progress)?;
+        let read_only = protection.as_ref().map(|p| p.read_only()).unwrap_or(false);
+        let writable_dir = dir;
+        let dir = protection.as_ref().map(|p| p.game_dir().to_path_buf()).unwrap_or_else(|| writable_dir.clone());
+        let _v3_layout = if read_only {
+            Some(v3_game::prepare(&dir, &writable_dir, protection.as_ref().unwrap().protected_roots())?)
+        } else {
+            None
+        };
+        if read_only {
+            progress("v3 只读镜像校验通过".into());
+            protection.as_ref().unwrap().verify_release(&dir)?;
+        } else {
+            install(&dir, &files, &mods, threads, progress)?;
+        }
         progress("启动前校验".into());
-        if let Some(protection) = protection.as_ref() {
+        if !read_only {
+            if let Some(protection) = protection.as_ref() {
             // install() has just downloaded/replaced client.jar, libraries, mods
             // and runtime files from mirrors. Verify the exact protected set
             // against the server-signed manifest again before the JVM starts.
             protection.verify_release(&dir)?;
+            }
         }
-        let runtime = tempfile::tempdir_in(&dir)?;
+        let runtime_base = if read_only { &writable_dir } else { &dir };
+        let runtime = tempfile::tempdir_in(runtime_base)?;
         let executable=if let Some(path)=prefs.java {path} else {
         let java = fs::read(dir.join("java.zip"))?;
         ensure!(
@@ -322,7 +340,7 @@ async fn launch(
         }
         check(&dir, &files, &mods, false)?;
         let mut cmd = Command::new(executable);
-        cmd.current_dir(&dir).creation_flags(0x08000000);
+        cmd.current_dir(if read_only { &writable_dir } else { &dir }).creation_flags(0x08000000);
         for k in [
             "JAVA_TOOL_OPTIONS",
             "_JAVA_OPTIONS",
@@ -332,8 +350,18 @@ async fn launch(
             cmd.env_remove(k);
         }
         antitamper::strip_private_env(&mut cmd);
+        let javaagent = if read_only {
+            format!("-javaagent:{}={AUTH}", dir.join("agent.jar").display())
+        } else {
+            format!("-javaagent:agent.jar={AUTH}")
+        };
+        let assets_dir = if read_only {
+            dir.join("assets").to_string_lossy().into_owned()
+        } else {
+            "assets".into()
+        };
         cmd.arg(format!("-Xmx{ram}G"))
-            .arg(format!("-javaagent:agent.jar={AUTH}"))
+            .arg(javaagent)
             .args([
                 "-XX:+DisableAttachMechanism",
                 "-XX:StackShadowPages=32",
@@ -361,7 +389,7 @@ async fn launch(
                 "--gameDir",
                 ".",
                 "--assetsDir",
-                "assets",
+                &assets_dir,
                 "--assetIndex",
                 "34",
             ]);

@@ -99,3 +99,11 @@ node /opt/esov1-signer/admin-cli.cjs sign /root/release-request.json /root/relea
 - **真机冒烟（自包含 Eso.Studio.exe --guard-api + WinFsp + 示例只读密钥）**：解锁响应 `writable=false`；`/v1/mount-readonly` 返回 `readOnly=true`、`members=0`，挂载点可见 6 个根条目（README/assets/docs 等）；新建文件失败、向现有 README 追加失败；`/v1/unmount {save:true}` 返回 `saved=false`、`只读挂载已卸载，未写回容器`，挂载点自动消失，容器 SHA-256 完全不变。
 - 自包含 Guard 运行时更新到 `esov1-runtime/win-x64.zip`，83,953,293 字节，SHA-256 `bc95ca212b9306e385107f71fec9ce6591ca3b194e970ddbe8ac1e98d585dd0a`；更新后启动器安装包 89,311,680 字节 hash `6cdac44e6bf51bec0c7adbb456dd6975a2a322415d118ca6eb8b141324e9473b`。
 - **本轮仍未接线 v3 启动流程**：`begin` 还是 v2 写密钥路径；需要在下一轮新增 `begin_readonly`（调用 `fetch_current_release` 得 CK、只读解锁、mount-readonly、验签/校验清单）、让 Minecraft 从只读保护根读取而把日志/存档放到独立可写目录，并在 Tauri 登录后提供领取令牌。正式 `.eso` 仍需更后阶段制作。
+
+### v3 第三轮：启动器只读路径已接线（无正式镜像验收）
+
+- `antitamper::begin_readonly()` 已实现：从 `ESOV1_RELEASE_URL` / 每会话 `ESOV1_LAUNCHER_TOKEN` 调 `fetch_current_release`，只取短期 CK；校验响应/固定公钥签名/容器 SHA-256/本地序号，并强制服务器清单把 `mods` 列入 protectedRoots；CK 以 base64url 只读凭据交给 `unlock_read_only`，再 `mount_read_only`；验证挂载明文与清单后返回 `Protection{read_only:true}`，绝不读取 `ESOV1_WRITE_KEY`。
+- `main.rs` 在设置开启反修改且存在 `ESOV1_RELEASE_URL` 时走 v3 `begin_readonly`；v3 禁止自定义 Java，跳过从镜像下载/写入挂载，只读验证镜像文件；JRE 临时目录移到独立可写目录。
+- 新增 `v3_game.rs`：为服务器签名清单中的受保护目录创建 NTFS junction（例如 mods/shaderpacks/resourcepacks），指向只读 WinFsp 挂载；可写运行目录保持真实目录给 logs/saves/options；文件型根（agent.jar/java.zip）不复制。`--gameDir` 指向可写目录，agent/assets 从只读挂载绝对路径读取；退出后 Drop 只删除 junction，不跟随目标删除。Junction 单元测试通过：受保护 mods 可读、可写 options 留存、释放后链接消失而挂载内容还在。
+- Rust `cargo test --locked` **20 passed / 3 ignored**；release 与安装器重打：安装器 89,323,563 字节 SHA-256 `4f083ceb0fbf974426502cda1c7bc2e2cbc91e46cb9782a005bdc839c97a30c8`；release 35,938,304 字节 SHA-256 `6e54a14ee0371441cdbf4a39d9a0801849cdc3edd11f8de362ddeed49f2defba`。
+- **仍未真实验收**：没有正式 v3 `.eso`/CK/release，所以无法跑 `begin_readonly → Minecraft 完整启动` 的真实端到端；需下一轮制作测试 v3 release（仅测试密钥/测试容器）或正式后验证。Tauri 登录 UI 尚未把令牌传给 `ESOV1_LAUNCHER_TOKEN`；公网 HTTPS 入口尚未部署；服务器仍只回环监听。当前只提供进程环境变量接口给集成层，玩家安装版默认没有自动进入 v3（不会误用 v2 写密钥；没有设置该环境变量仍走旧的 v2 原型流程）。

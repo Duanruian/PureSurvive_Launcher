@@ -5,7 +5,7 @@
 //! per-launch API key in a cleared/minimal environment.
 
 use crate::storage;
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use base64::Engine;
 use hmac::{Hmac, Mac};
 use reqwest::blocking::Client;
@@ -70,6 +70,14 @@ pub struct Protection {
 impl Protection {
     pub fn game_dir(&self) -> &Path {
         &self.mount_path
+    }
+
+    pub fn read_only(&self) -> bool {
+        self.read_only
+    }
+
+    pub fn protected_roots(&self) -> &[String] {
+        self.release_manifest.protected_roots()
     }
 
     /// Re-check the server-signed protected paths after all mirror downloads and
@@ -212,6 +220,94 @@ pub fn begin(hope: bool) -> Result<Protection> {
             mount_path: PathBuf::from(mounted),
             release_manifest: manifest,
             read_only: false,
+            mounted: true,
+            client_approved: false,
+            finished: false,
+        })
+    })();
+    match setup {
+        Ok(mut protection) => {
+            protection.child = Some(child);
+            Ok(protection)
+        }
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(error)
+        }
+    }
+}
+
+/// v3 launcher entry: authenticate to the signer with this session's launcher
+/// token, receive the latest signed release + short-lived read credential, and
+/// mount it read-only. No write key is read from the environment or delivered
+/// to the Guard. The returned session never has a save path.
+pub fn begin_readonly() -> Result<Protection> {
+    ensure_launch_supported(false)?;
+    let base = env::var("ESOV1_RELEASE_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .context("v3 启动器缺少 ESOV1_RELEASE_URL")?;
+    let token = env::var("ESOV1_LAUNCHER_TOKEN")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .context("v3 启动器缺少登录领取令牌 ESOV1_LAUNCHER_TOKEN")?;
+    let lease =
+        crate::release_access::fetch_current_release(&base, &token, crate::release::unix_now()?)?;
+    let manifest = lease.manifest().clone();
+    ensure!(
+        manifest
+            .protected_roots()
+            .iter()
+            .any(|root| root == "mods" || root.starts_with("mods/")),
+        "v3 服务器签名清单没有把 mods 目录列为受保护路径，拒绝启动"
+    );
+    let source = resolve_guard_source()?;
+    let runtime = runtime_cache()?.join(runtime_id(&source)?);
+    sync_runtime(&source, &runtime)?;
+    let container = container_path()?;
+    if !container.is_file() {
+        bail!("找不到服务器签名的 ESOV1 v3 容器：{}", container.display());
+    }
+    manifest.verify_container(&container)?;
+    let sequence_path = crate::release::state_path()?;
+    crate::release::check_sequence(&manifest, &sequence_path)?;
+    let mount_path = mount_path()?;
+    if let Some(parent) = mount_path.parent() {
+        fs::create_dir_all(parent).context("无法创建 v3 只读挂载点的父目录")?;
+    }
+    let api_key = random_api_key();
+    let mut child = spawn_guard(&runtime, &container, &api_key)?;
+    let setup = (|| -> Result<Protection> {
+        let ready = wait_ready(&runtime, &mut child, &api_key, &container)?;
+        let mut guard = GuardClient::new(ready.port, &api_key)?;
+        let credential = zeroize::Zeroizing::new(
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(lease.content_key()),
+        );
+        guard
+            .unlock_read_only(&credential)
+            .context("ESOV1 v3 只读凭据解锁失败")?;
+        drop(credential);
+        drop(lease);
+        let mounted = guard
+            .mount_read_only(&mount_path)
+            .context("ESOV1 v3 只读挂载失败")?;
+        let post_mount = (|| -> Result<()> {
+            manifest.verify_mount(Path::new(&mounted))?;
+            crate::release::commit_sequence(&manifest, &sequence_path)?;
+            Ok(())
+        })();
+        if let Err(error) = post_mount {
+            let _ = guard.unmount(false);
+            let _ = guard.shutdown();
+            return Err(error.context("v3 下载前服务器签名的受保护路径校验失败"));
+        }
+        Ok(Protection {
+            guard,
+            child: None,
+            mount_path: PathBuf::from(mounted),
+            release_manifest: manifest,
+            read_only: true,
             mounted: true,
             client_approved: false,
             finished: false,
