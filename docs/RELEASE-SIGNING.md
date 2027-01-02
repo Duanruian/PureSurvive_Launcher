@@ -151,3 +151,10 @@ node /opt/esov1-signer/admin-cli.cjs sign /root/release-request.json /root/relea
 - 单元测试 `guard_runtime_path_must_be_ascii_for_v3_host` 通过；Rust **21 passed / 4 ignored**。
 - 最终安装器重建：89,330,856 字节 SHA-256 `f262311d7a0aa7d5c991fb20422a91b50c48020bc5a715c87797be42ac875f7`；release 35,932,672 字节 SHA-256 `3d6251e08858a96f76642692b84b847f907897d460b87d55afdf16800b742f11`。
 - 基础只读链（领取 CK/验签/普通 Guard/只读挂载/写拒绝）已在 ASCII 路径端到端通过；仍缺 Tauri 登录 UI、公网 HTTPS、实际 Minecraft 进程启动/正式 v3 `.eso`。
+
+### 公网 HTTPS 入口（已部署）
+
+- 域名 `https://Duanruian.dpdns.org:65535`，Let's Encrypt 证书 CN/SAN `duanruian.dpdns.org`，有效期至 2027-04-02；TLS1.3 实测。80/443 被上游拦截（备案/运营商策略），65535 已由安全组放通。
+- 证书通过 DNS-01 签发：Cloudflare 权威 NS（hal/daisy.ns.cloudflare.com）下 `_acme-challenge.duanruian.dpdns.org` TXT 验证。手动验证值已使用，后续 90 天续期需再次 DNS 验证/配置 Cloudflare API 自动续期。
+- nginx 仅监听 65535 HTTPS（另有 80 返回404，公网不可达）：唯一位置 `location = /v1/release/current` 仅 GET，`limit_except GET deny all` 反代到 `127.0.0.1:39181`；`/v1/admin/*`、`/health`、`/` 全部 404。外部实测无认证 `/v1/release/current` 返回后端 `{"error":"unauthorized"}` 401，管理/健康/根均 nginx 404，证书链默认验证通过。
+- 客户端领取 URL 配置为 `ESOV1_RELEASE_URL=https://Duanruian.dpdns.org:65535`（未写死进二进制；登录 UI 尚未自动注入 token/URL）。管理员接口仍只在本机回环，不经过公网 nginx。
